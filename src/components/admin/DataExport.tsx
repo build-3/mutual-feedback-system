@@ -6,8 +6,11 @@ import {
   SectionHeading,
   buttonClasses,
 } from "@/components/ui/brand"
-import { VALUES_WITH_TEXT_KEYS, formatValuesWithText } from "@/lib/insights-helpers"
-import { BUILD3_VALUES } from "@/lib/questions"
+import {
+  buildFeedbackTypeRows,
+  feedbackForLabel,
+  formatAnswerForExport,
+} from "@/lib/export-feedback-sheets"
 import type { Employee, FeedbackSubmission, FeedbackAnswer, FeedbackResponse } from "@/lib/types"
 
 export default function DataExport({
@@ -45,9 +48,7 @@ export default function DataExport({
       // Sheet 2: Submissions
       const subRows = submissions.map((s) => ({
         "Submitted By": empMap.get(s.submitted_by_id) ?? s.submitted_by_id,
-        "Feedback For": s.feedback_for_id
-          ? empMap.get(s.feedback_for_id) ?? s.feedback_for_id
-          : "",
+        "Feedback For": feedbackForLabel(s, empMap),
         Type: s.feedback_type.replace("_", " "),
         "Notified": s.notified_at ? "Yes" : "No",
         "Session ID": s.session_id ?? "",
@@ -62,14 +63,11 @@ export default function DataExport({
         const sub = subMap.get(a.submission_id)
         return {
           "Submitted By": sub ? empMap.get(sub.submitted_by_id) ?? "" : "",
-          "Feedback For": sub?.feedback_for_id
-            ? empMap.get(sub.feedback_for_id) ?? ""
-            : "",
+          "Feedback For": sub ? feedbackForLabel(sub, empMap) : "",
+          Type: sub ? sub.feedback_type.replace("_", " ") : "",
           Question: a.question_text,
           "Question Key": a.question_key,
-          Answer: VALUES_WITH_TEXT_KEYS.has(a.question_key)
-            ? formatValuesWithText(a.answer_value, BUILD3_VALUES)
-            : a.answer_value,
+          Answer: formatAnswerForExport(a),
           Date: new Date(a.created_at).toLocaleDateString(),
         }
       })
@@ -84,7 +82,14 @@ export default function DataExport({
       }))
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resRows), "Responses")
 
-      // Sheet 5: Probation
+      // Sheets 5 and 6: build3 and self feedback, one row per submission and
+      // one column per question, so they can be read without filtering Answers.
+      const build3Rows = buildFeedbackTypeRows("build3", submissions, answers, empMap)
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(build3Rows), "To build3")
+      const selfRows = buildFeedbackTypeRows("self", submissions, answers, empMap)
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(selfRows), "Self Feedback")
+
+      // Sheet 7: Probation
       const probRes = await fetch("/api/admin/probation", { cache: "no-store" })
       if (probRes.ok) {
         const probData = await probRes.json()
@@ -139,7 +144,7 @@ export default function DataExport({
           </button>
         </div>
         <div className="mt-3 text-[11px] text-muted">
-          includes 5 sheets: employees, submissions, answers, responses, probation
+          includes 7 sheets: employees, submissions, answers, responses, to build3, self feedback, probation
         </div>
       </BrandPanel>
 
