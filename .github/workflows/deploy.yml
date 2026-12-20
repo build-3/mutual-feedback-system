@@ -8,6 +8,15 @@ on:
   # token, and for redeploying a commit that landed while the token was missing.
   workflow_dispatch:
 
+# One deploy at a time. Two pushes minutes apart used to start two Coolify
+# builds side by side; on the 1 vCPU / 2 GB host two `next build` runs exhaust
+# memory and froze the whole server on 2026-12-20 (site and Coolify down until
+# a hard reset). A newer push replaces a queued, not-yet-started run, so a
+# burst of pushes ends in a single deploy of the latest commit.
+concurrency:
+  group: coolify-deploy
+  cancel-in-progress: false
+
 env:
   COOLIFY_HOST: https://dash.build3.online
   COOLIFY_APP_UUID: js5u9eaxwdjce41bct38i0sv
@@ -36,7 +45,10 @@ jobs:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: |
           # Coolify 4.6 rejects GET on this endpoint with 405 ("changed to a POST request").
-          curl -sS -X POST --fail-with-body \
+          # --max-time: a frozen host once kept this step hanging for 16+
+          # minutes. The trigger itself returns in about a second when healthy.
+          curl -sS -X POST --fail-with-body --max-time 60 \
+            --retry 2 --retry-delay 15 --retry-all-errors \
             "${COOLIFY_HOST}/api/v1/deploy?uuid=${COOLIFY_APP_UUID}" \
             -H "Authorization: Bearer ${COOLIFY_TOKEN}" \
             -H "Accept: application/json"
