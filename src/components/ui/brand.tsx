@@ -1,7 +1,8 @@
 "use client"
 
 import clsx from "clsx"
-import type { CSSProperties, ReactNode } from "react"
+import { useId, type CSSProperties, type ReactNode } from "react"
+import { motion } from "framer-motion"
 import {
   Accent,
   BRAND_COLORS,
@@ -358,6 +359,8 @@ export function SegmentedControl<T extends string>({
   className?: string
   ariaLabel?: string
 }) {
+  // Unique per instance so two controls on one page never share a sliding pill.
+  const pillId = useId()
   return (
     <div
       role="group"
@@ -375,11 +378,19 @@ export function SegmentedControl<T extends string>({
           aria-pressed={value === option.key}
           onClick={() => onChange(option.key)}
           className={clsx(
-            "flex min-h-[36px] items-center rounded-full px-3 py-1.5 text-xs font-semibold tracking-[0.06em] transition-all",
-            value === option.key ? "bg-ink text-white" : "text-muted hover:text-ink"
+            "relative flex min-h-[36px] items-center rounded-full px-3 py-1.5 text-xs font-semibold tracking-[0.06em] transition-colors",
+            value === option.key ? "text-white" : "text-muted hover:text-ink"
           )}
         >
-          {option.label}
+          {value === option.key && (
+            <motion.span
+              layoutId={`segmented-pill-${pillId}`}
+              className="absolute inset-0 rounded-full bg-ink"
+              transition={{ type: "spring", stiffness: 500, damping: 38 }}
+              aria-hidden
+            />
+          )}
+          <span className="relative">{option.label}</span>
         </button>
       ))}
     </div>

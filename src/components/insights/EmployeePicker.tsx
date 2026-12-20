@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useRef, useState, useEffect } from "react"
+import { AnimatePresence, motion } from "framer-motion"
 import { Employee } from "@/lib/types"
 import { getAvatarColor, getInitials } from "@/lib/insights-helpers"
 import { filterAndRankEmployees } from "@/lib/employee-match"
@@ -30,8 +31,15 @@ export default function EmployeePicker({
         setOpen(false)
       }
     }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false)
+    }
     document.addEventListener("mousedown", handleClick)
-    return () => document.removeEventListener("mousedown", handleClick)
+    document.addEventListener("keydown", handleKey)
+    return () => {
+      document.removeEventListener("mousedown", handleClick)
+      document.removeEventListener("keydown", handleKey)
+    }
   }, [open])
 
   const selected = employees.find((e) => e.id === selectedId)
@@ -69,6 +77,8 @@ export default function EmployeePicker({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
         className="flex w-full sm:w-auto items-center gap-2.5 rounded-full border border-line bg-white px-4 py-2.5 text-sm font-semibold text-ink shadow-sm transition-all hover:border-ink/20 hover:shadow-md"
       >
         {selected ? (
@@ -101,8 +111,17 @@ export default function EmployeePicker({
         </svg>
       </button>
 
+      <AnimatePresence>
       {open && (
-        <div className="absolute left-0 right-0 sm:right-auto top-full z-50 mt-2 sm:w-72 rounded-2xl border border-line bg-white py-2 shadow-xl">
+        <motion.div
+          key="picker-menu"
+          initial={{ opacity: 0, y: -6, scale: 0.97 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -4, scale: 0.98, transition: { duration: 0.12 } }}
+          transition={{ type: "spring", stiffness: 520, damping: 36 }}
+          style={{ transformOrigin: "top left" }}
+          className="absolute left-0 right-0 sm:right-auto top-full z-50 mt-2 sm:w-72 rounded-2xl border border-line bg-white py-2 shadow-xl"
+        >
           <div className="px-3 pb-2">
             <input
               type="text"
@@ -163,8 +182,9 @@ export default function EmployeePicker({
               </div>
             )}
           </div>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   )
 }

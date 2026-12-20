@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import Navbar from "@/components/Navbar"
+import { useLiveRefresh } from "@/hooks/useLiveRefresh"
 import {
   BrandPanel,
   EmptyState,
@@ -104,23 +105,28 @@ export default function LeaderboardPage() {
   const [error, setError] = useState("")
   const [showGap, setShowGap] = useState(false)
 
-  const load = useCallback(async (next: DateRange) => {
-    setLoading(true)
+  const load = useCallback(async (next: DateRange, { silent = false }: { silent?: boolean } = {}) => {
+    if (!silent) setLoading(true)
     try {
       const res = await fetch(`/api/leaderboard?range=${next}`, { cache: "no-store" })
       if (!res.ok) throw new Error("could not load the leaderboard")
       setData(await res.json())
       setError("")
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "something went wrong")
+      // A failed background refresh keeps the board on screen; the next tick retries.
+      if (!silent) setError(err instanceof Error ? err.message : "something went wrong")
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     void load(range)
   }, [load, range])
+
+  // Live: the board moves as reviews land, without a reload.
+  const refreshSilently = useCallback(() => load(range, { silent: true }), [load, range])
+  useLiveRefresh(refreshSilently, { intervalMs: 45_000 })
 
   const rows = useMemo(
     () => (data?.rows ?? []).filter((r) => cohort === "everyone" || r.cohort === cohort),
@@ -166,11 +172,23 @@ export default function LeaderboardPage() {
         )}
 
         {loading && !data && (
-          <p className="py-12 text-center text-sm text-muted">loading the leaderboard…</p>
+          <div className="mt-6 space-y-2.5" aria-busy="true" aria-label="loading the leaderboard">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="flex items-center gap-3 rounded-[22px] border border-line bg-white/70 p-3.5">
+                <div className="skeleton h-6 w-6 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
+                <div className="skeleton h-9 w-9 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
+                <div className="flex-1 space-y-1.5">
+                  <div className="skeleton h-3.5 w-1/3 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
+                  <div className="skeleton h-3 w-1/2 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
+                </div>
+                <div className="skeleton h-7 w-10 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
+              </div>
+            ))}
+          </div>
         )}
 
         {data && (
-          <div className={loading ? "opacity-60 transition-opacity" : "transition-opacity"}>
+          <div aria-busy={loading} className={loading ? "opacity-60 transition-opacity duration-300" : "transition-opacity duration-300"}>
             {data.showingPrevious && (
               <BrandPanel accent={accent} tone="washed" className="mt-6 p-4 sm:p-5">
                 <p className="text-sm font-semibold text-ink">a new cycle just started</p>

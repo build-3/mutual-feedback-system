@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { Suspense } from "react"
+import { motion } from "framer-motion"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { SCREEN_ACCENTS } from "@/lib/brand"
 import { PillarMark, buttonClasses } from "@/components/ui/brand"
@@ -216,7 +217,12 @@ function NavbarInner() {
                 }`}
               >
                 {active && (
-                  <div className={`absolute top-0 left-1/2 -translate-x-1/2 h-[3px] w-5 rounded-full ${activeColor}`} />
+                  // Shared layoutId: the indicator slides between tabs instead of blinking.
+                  <motion.div
+                    layoutId="mobile-tab-indicator"
+                    transition={{ type: "spring", stiffness: 500, damping: 40 }}
+                    className={`absolute top-0 left-[calc(50%-10px)] h-[3px] w-5 rounded-full ${activeColor}`}
+                  />
                 )}
                 <NavIcon icon={link.icon} className={`h-5 w-5 ${active ? "stroke-[2.5]" : ""}`} />
                 <span className={`whitespace-nowrap text-[10px] tracking-wide ${active ? "font-bold" : "font-medium"}`}>

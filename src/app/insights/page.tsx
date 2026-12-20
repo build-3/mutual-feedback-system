@@ -4,7 +4,10 @@ import Link from "next/link"
 import dynamic from "next/dynamic"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
+import { AnimatePresence, motion, type Variants } from "framer-motion"
 import Navbar from "@/components/Navbar"
+import { LiveIndicator, LiveToast, TopProgressBar, type LiveStatus } from "@/components/ui/live"
+import { useLiveRefresh } from "@/hooks/useLiveRefresh"
 import {
   SectionHeading,
   EmptyState,
@@ -13,6 +16,7 @@ import {
   buttonClasses,
 } from "@/components/ui/brand"
 import { DATE_RANGE_LABELS, SCREEN_ACCENTS, type DateRange } from "@/lib/brand"
+import { patchUrl, rangeFromParam } from "@/lib/insights-url"
 import { cycleFor, cycleFromKey, shiftCycle } from "@/lib/cycles"
 import type { Employee, FeedbackResponse } from "@/lib/types"
 import { filterSubmissionsByRange } from "@/lib/insights-helpers"
@@ -37,6 +41,32 @@ const DATE_RANGES: { key: DateRange; label: string; title?: string }[] = [
   { key: "3cycles", label: "3 cycles", title: "the current cycle plus the two before it" },
   { key: "all", label: "all time" },
 ]
+
+/**
+ * Writes view state into the address bar so a reload, a shared link or the
+ * back button lands on the same view. "push" adds a history entry (who you are
+ * looking at); "replace" does not (range and cycle tweaks).
+ */
+function writeUrl(patch: Record<string, string | null>, mode: "push" | "replace" = "replace") {
+  const next = patchUrl(window.location.pathname, window.location.search, patch)
+  if (next === `${window.location.pathname}${window.location.search}`) return
+  if (mode === "push") window.history.pushState(null, "", next)
+  else window.history.replaceState(null, "", next)
+}
+
+const LIVE_REFRESH_MS = 30_000
+
+const viewTransition = { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const }
+
+const staggerParent: Variants = {
+  hidden: {},
+  show: { transition: { staggerChildren: 0.06, delayChildren: 0.02 } },
+}
+
+const staggerItem: Variants = {
+  hidden: { opacity: 0, y: 14 },
+  show: { opacity: 1, y: 0, transition: viewTransition },
+}
 
 type EmployeeMetrics = {
   employeeId: string
@@ -102,13 +132,23 @@ function SkeletonShell() {
           <div className="skeleton h-4 w-16 rounded-full" />
         </div>
         <div className="skeleton h-10 w-64 rounded-2xl mb-2" />
-        <div className="skeleton h-5 w-80 rounded-2xl mb-6" />
+        <div className="skeleton h-5 w-80 max-w-full rounded-2xl mb-6" />
+        <div className="flex flex-wrap items-center gap-3 border-b border-line pb-4 mb-5">
+          <div className="skeleton h-10 w-32 rounded-full" />
+          <div className="skeleton h-10 w-56 rounded-full sm:ml-auto" />
+          <div className="skeleton h-10 w-44 rounded-full" />
+        </div>
         <div className="space-y-4">
-          <div className="skeleton h-48 rounded-3xl" />
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-            {[1, 2, 3, 4].map(i => <div key={i} className="skeleton h-20 rounded-2xl" />)}
+          <div className="skeleton h-40 rounded-3xl" />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[1, 2, 3, 4].map(i => <div key={i} className="skeleton h-20 rounded-2xl" style={{ animationDelay: `${i * 90}ms` }} />)}
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="skeleton h-64 rounded-3xl" />
+            <div className="skeleton h-64 rounded-3xl" />
           </div>
         </div>
+        <p className="mt-6 text-center text-sm text-muted motion-safe:animate-pulse">pulling together the latest team signal…</p>
       </div>
     </div>
   )
@@ -138,7 +178,9 @@ function InsightsContent() {
   // most recent session. It does go empty for the first days after a reset; that
   // is intended, and OrgOverview renders that as a designed state with a way
   // back to the previous cycle rather than a page full of zeros.
-  const [dateRange, setDateRange] = useState<DateRange>("cycle")
+  //
+  // Seeded from ?range= so a reload keeps the window you were looking at.
+  const [dateRange, setDateRange] = useState<DateRange>(() => rangeFromParam(searchParams.get("range")))
   // null = "whatever cycle contains today", re-resolved on each load so a tab
   // left open overnight rolls over instead of silently showing a stale window.
   //
@@ -156,9 +198,29 @@ function InsightsContent() {
   const [currentUser, setCurrentUser] = useState<{ id: string; name: string; email?: string | null } | null>(null)
   const initialLoadDone = useRef(false)
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true)
-    setLoadError(null)
+  // Live-update bookkeeping. Every request gets a sequence number so a slow
+  // response for an old cycle can never overwrite the cycle on screen.
+  const requestSeq = useRef(0)
+  const lastPayloadText = useRef<string | null>(null)
+  const knownSubmissionIds = useRef<Set<string> | null>(null)
+  const [liveStatus, setLiveStatus] = useState<LiveStatus>("live")
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const clearToast = useCallback(() => setToast(null), [])
+
+  /**
+   * silent: background refresh. It keeps the current view on screen, never
+   * shows the error page, and skips all state updates when nothing changed,
+   * so charts do not re-animate every 30 seconds.
+   */
+  const loadDashboard = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    const seq = ++requestSeq.current
+    if (silent) {
+      setLiveStatus("syncing")
+    } else {
+      setLoading(true)
+      setLoadError(null)
+    }
     try {
       // Send a concrete cycle key rather than letting the server resolve "now".
       // The route is cached for 30s with a 60s stale-while-revalidate tail, so a
@@ -166,11 +228,36 @@ function InsightsContent() {
       // "this cycle" label for up to 90s after a reset. Keying the URL on the
       // cycle makes the cache entry change the instant the cycle rolls.
       const resolvedCycle = cycleKey ?? cycleFor().key
-      const res = await fetch(`/api/insights/data?range=${dateRange}&cycle=${resolvedCycle}`)
-      const payload = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(payload.error || "we could not load the latest insight data.")
+      // Background refreshes skip the browser cache: the route allows a 30s
+      // private cache, which would otherwise hand the poll back its own
+      // previous answer and make "live" a lie.
+      const res = await fetch(
+        `/api/insights/data?range=${dateRange}&cycle=${resolvedCycle}`,
+        silent ? { cache: "no-store" } : undefined
+      )
+      const text = await res.text()
+      if (seq !== requestSeq.current) return
+      let payload: Record<string, unknown> = {}
+      try { payload = JSON.parse(text) } catch { /* handled by res.ok below */ }
+      if (!res.ok) throw new Error((payload.error as string) || "we could not load the latest insight data.")
+
+      setLastUpdated(Date.now())
+      setLiveStatus("live")
+      if (text === lastPayloadText.current) return
+      lastPayloadText.current = text
+
+      const submissions = (payload.submissions || []) as SubmissionWithDetails[]
+      const ids = new Set(submissions.map((s) => s.submission.id))
+      if (silent && knownSubmissionIds.current) {
+        const known = knownSubmissionIds.current
+        let added = 0
+        ids.forEach((id) => { if (!known.has(id)) added++ })
+        if (added > 0) setToast(added === 1 ? "1 new note just landed" : `${added} new notes just landed`)
+      }
+      knownSubmissionIds.current = ids
+
       setEmployees((payload.employees || []) as Employee[])
-      setEnrichedSubmissions((payload.submissions || []) as SubmissionWithDetails[])
+      setEnrichedSubmissions(submissions)
       setResponsesByAnswer((payload.responsesByAnswer || {}) as Record<string, (FeedbackResponse & { responderName: string })[]>)
       setOrgMetrics((payload.orgMetrics || null) as OrgMetrics | null)
       setEmployeeMetricsMap((payload.employeeMetrics || {}) as Record<string, EmployeeMetrics>)
@@ -181,19 +268,44 @@ function InsightsContent() {
       if (payload.cycleKey) setResolvedCycleKey(payload.cycleKey as string)
       setViewerIsOrgMod(payload.viewerIsOrgMod === true)
     } catch (error) {
+      if (seq !== requestSeq.current) return
       console.error(error)
+      if (silent) {
+        // Keep showing the last good data; the indicator says we are offline
+        // and the next tick retries.
+        setLiveStatus("offline")
+        return
+      }
       setLoadError(error instanceof Error ? error.message : "we could not load the latest insight data.")
     } finally {
-      setLoading(false)
-      initialLoadDone.current = true
+      // Only the newest request may end the loading state. A silent refresh
+      // that superseded a view change carries the same params, so it may.
+      if (seq === requestSeq.current) {
+        setLoading(false)
+        initialLoadDone.current = true
+      }
     }
   }, [dateRange, cycleKey])
 
+  // A saved reply refreshes in the background: the thread stays open and
+  // nothing dims.
   const handleResponseSaved = useCallback(() => {
-    void loadDashboard()
+    void loadDashboard({ silent: true })
+  }, [loadDashboard])
+
+  const refreshNow = useCallback(() => {
+    void loadDashboard({ silent: true })
   }, [loadDashboard])
 
   useEffect(() => { void loadDashboard() }, [loadDashboard])
+
+  // Live updates: new feedback, replies and score changes appear without a reload.
+  useLiveRefresh(refreshNow, { intervalMs: LIVE_REFRESH_MS })
+
+  // Keep range and cycle in the address bar so a reload keeps the window.
+  useEffect(() => {
+    writeUrl({ range: dateRange === "cycle" ? null : dateRange, cycle: cycleKey })
+  }, [dateRange, cycleKey])
 
   const [meChecked, setMeChecked] = useState(false)
   useEffect(() => {
@@ -215,13 +327,53 @@ function InsightsContent() {
       setViewResolved(true)
       return
     }
+    // An explicit org view survives a reload instead of falling back to "me".
+    if (searchParams.get("view") === "org") {
+      autoSelectedRef.current = true
+      setViewResolved(true)
+      return
+    }
     if (!meChecked) return
     if (currentUser) {
       const exists = employees.some(e => e.id === currentUser.id)
-      if (exists) { autoSelectedRef.current = true; setSelectedEmployeeId(currentUser.id); setShowOrgOverview(false) }
+      if (exists) {
+        autoSelectedRef.current = true
+        setSelectedEmployeeId(currentUser.id)
+        setShowOrgOverview(false)
+        // Record the default in the URL too, so the address bar always names
+        // whoever is on screen.
+        writeUrl({ employee: currentUser.id, view: null })
+      }
     }
     setViewResolved(true)
   }, [searchParams, employees, currentUser, meChecked])
+
+  // Back / forward: the URL changed under us, so follow it. Our own pushes
+  // land here too and set the same values, which React ignores.
+  const employeeParam = searchParams.get("employee")
+  const viewParam = searchParams.get("view")
+  useEffect(() => {
+    if (!viewResolved) return
+    if (employeeParam && employees.some(e => e.id === employeeParam)) {
+      setSelectedEmployeeId(employeeParam)
+      setShowOrgOverview(false)
+    } else if (viewParam === "org") {
+      setSelectedEmployeeId(null)
+      setShowOrgOverview(true)
+    }
+  }, [employeeParam, viewParam, employees, viewResolved])
+
+  const selectEmployee = useCallback((id: string | null) => {
+    setSelectedEmployeeId(id)
+    setShowOrgOverview(false)
+    writeUrl({ employee: id, view: null }, "push")
+  }, [])
+
+  const showOrg = useCallback(() => {
+    setShowOrgOverview(true)
+    setSelectedEmployeeId(null)
+    writeUrl({ employee: null, view: "org" }, "push")
+  }, [])
 
   const filteredSubmissions = useMemo(
     () => filterSubmissionsByRange(enrichedSubmissions, dateRange, resolvedCycleKey),
@@ -315,16 +467,8 @@ function InsightsContent() {
   // reload (e.g. a reply save re-fetching the dashboard) would otherwise
   // blank the whole page and unmount scroll/expand/filter state right back
   // into the bug this was meant to fix.
-  if (!initialLoadDone.current && !viewReady) {
-    return (
-      <div className="min-h-screen bg-canvas flex items-center justify-center">
-        <div className="flex items-center gap-3 text-muted text-sm animate-pulse">
-          <div className="h-4 w-4 rounded-full border-2 border-brand-sky border-t-transparent animate-spin" />
-          pulling together the latest team signal...
-        </div>
-      </div>
-    )
-  }
+  // Same skeleton, so the page does not flash from shell to spinner and back.
+  if (!initialLoadDone.current && !viewReady) return <SkeletonShell />
 
   if (loadError) {
     return (
@@ -372,8 +516,16 @@ function InsightsContent() {
     Object.keys(insights.contributionCounts).length > 0 ||
     Object.keys(insights.archetypeCounts).length > 0
 
+  // A view change after the first load (new cycle, new range). The old view
+  // stays on screen, dimmed, with a progress bar, so scroll and open panels
+  // survive and the user still sees that something is happening.
+  const switching = loading && initialLoadDone.current
+  const viewKey = showOrgOverview ? "org" : selectedEmployeeId ?? "none"
+
   return (
     <div className="min-h-screen bg-canvas page-enter">
+      <TopProgressBar active={switching} />
+      <LiveToast message={toast} onDone={clearToast} />
       <Navbar />
       <div className="mx-auto max-w-5xl px-3 pt-3 sm:pt-8 sm:px-6">
         <SectionHeading
@@ -385,12 +537,20 @@ function InsightsContent() {
               ? `${employees.length} teammates, ${usePrecomputedOrg.totalSubmissions} submissions all time.`
               : `${employees.length} teammates, ${usePrecomputedOrg.totalSubmissions} submissions in ${DATE_RANGE_LABELS[dateRange]} (${activeCycle.label}).`
           }
+          action={
+            <LiveIndicator
+              status={switching ? "syncing" : liveStatus}
+              lastUpdated={lastUpdated}
+              onRefresh={refreshNow}
+              className="self-start sm:self-end"
+            />
+          }
         />
         <div className="mt-5 sm:mt-6 space-y-3 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-3 border-b border-line pb-4">
           <div className="flex items-center justify-between gap-2 sm:contents">
             <button
               type="button"
-              onClick={() => { setShowOrgOverview(true); setSelectedEmployeeId(null) }}
+              onClick={showOrg}
               className={`flex min-h-[40px] items-center rounded-full border px-4 py-2 text-sm font-semibold transition-all ${
                 showOrgOverview ? "border-ink bg-ink text-white" : "border-line bg-white text-muted hover:border-ink/20"
               }`}
@@ -424,7 +584,7 @@ function InsightsContent() {
             <EmployeePicker
               employees={employees}
               selectedId={showOrgOverview ? null : selectedEmployeeId}
-              onSelect={id => { setSelectedEmployeeId(id); setShowOrgOverview(false) }}
+              onSelect={selectEmployee}
               employeesWithFeedback={new Set(usePrecomputedOrg.employeeIdsWithFeedback)}
             />
           </div>
@@ -435,7 +595,17 @@ function InsightsContent() {
             component tells the whole story instead of a banner plus five
             sections independently vanishing. */}
       </div>
-      <div className="mx-auto max-w-5xl px-3 py-3 sm:px-6 sm:py-5 pb-20">
+      <div
+        aria-busy={switching}
+        className={`mx-auto max-w-5xl px-3 py-3 sm:px-6 sm:py-5 pb-20 transition-opacity duration-300 ${switching ? "opacity-60" : "opacity-100"}`}
+      >
+        <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={viewKey}
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0, transition: viewTransition }}
+          exit={{ opacity: 0, y: -6, transition: { duration: 0.14 } }}
+        >
         {showOrgOverview ? (
           <OrgOverview
             orgMetrics={usePrecomputedOrg as any}
@@ -448,22 +618,33 @@ function InsightsContent() {
             onViewPreviousCycle={goToPrevCycle}
           />
         ) : insights.employee ? (
-          <div className="space-y-3 sm:space-y-4">
-            <ProfileHeader
-              employee={insights.employee}
-              receivedCount={insights.receivedSubmissions.length}
-              givenCount={insights.givenSubmissions.length}
-              selfCount={insights.selfSubmissions.length}
-              lastFeedbackDate={insights.lastFeedbackDate}
-            />
-            <ScoreCardRow metrics={insights.metrics as any} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
+          <motion.div
+            className="space-y-3 sm:space-y-4"
+            variants={staggerParent}
+            initial="hidden"
+            animate="show"
+          >
+            <motion.div variants={staggerItem}>
+              <ProfileHeader
+                employee={insights.employee}
+                receivedCount={insights.receivedSubmissions.length}
+                givenCount={insights.givenSubmissions.length}
+                selfCount={insights.selfSubmissions.length}
+                lastFeedbackDate={insights.lastFeedbackDate}
+              />
+            </motion.div>
+            <motion.div variants={staggerItem}>
+              <ScoreCardRow metrics={insights.metrics as any} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
+            </motion.div>
             {hasDetailedData && (
               <>
-                <div className="grid gap-3 sm:gap-4 lg:grid-cols-2">
+                <motion.div variants={staggerItem} className="grid gap-3 sm:gap-4 lg:grid-cols-2">
                   <CompetencyRadar metrics={insights.metrics as any} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
                   <ContributionChart contributionCounts={insights.contributionCounts} contributionRaters={insights.contributionRaters} />
-                </div>
-                <ITPArchetypeBadge archetypeCounts={insights.archetypeCounts} />
+                </motion.div>
+                <motion.div variants={staggerItem}>
+                  <ITPArchetypeBadge archetypeCounts={insights.archetypeCounts} />
+                </motion.div>
               </>
             )}
             {insights.receivedSubmissions.length === 0 && insights.selfSubmissions.length === 0 && (
@@ -490,14 +671,22 @@ function InsightsContent() {
               />
             )}
             {insights.receivedSubmissions.length > 0 && (
-              <FeedbackTimeline submissions={insights.receivedSubmissions} title="feedback received" responsesByAnswer={responsesByAnswer} currentUser={currentUser} onResponseSaved={handleResponseSaved} />
+              <motion.div variants={staggerItem}>
+                <FeedbackTimeline submissions={insights.receivedSubmissions} title="feedback received" responsesByAnswer={responsesByAnswer} currentUser={currentUser} onResponseSaved={handleResponseSaved} />
+              </motion.div>
             )}
-            <FeedbackGivenPanel givenFeedbackSummary={insights.givenFeedbackSummary} totalTeamSize={employees.length} />
-            <SelfReflectionsPanel submissions={insights.selfSubmissions} />
+            <motion.div variants={staggerItem}>
+              <FeedbackGivenPanel givenFeedbackSummary={insights.givenFeedbackSummary} totalTeamSize={employees.length} />
+            </motion.div>
+            <motion.div variants={staggerItem}>
+              <SelfReflectionsPanel submissions={insights.selfSubmissions} />
+            </motion.div>
             {selectedEmployeeBuild3Submissions.length > 0 && (
-              <FeedbackTimeline submissions={selectedEmployeeBuild3Submissions} title="their notes about build3" responsesByAnswer={responsesByAnswer} currentUser={currentUser} onResponseSaved={handleResponseSaved} viewerIsOrgMod={viewerIsOrgMod} />
+              <motion.div variants={staggerItem}>
+                <FeedbackTimeline submissions={selectedEmployeeBuild3Submissions} title="their notes about build3" responsesByAnswer={responsesByAnswer} currentUser={currentUser} onResponseSaved={handleResponseSaved} viewerIsOrgMod={viewerIsOrgMod} />
+              </motion.div>
             )}
-          </div>
+          </motion.div>
         ) : (
           <EmptyState
             accent={insightsAccent}
@@ -505,6 +694,8 @@ function InsightsContent() {
             description="Select someone from the dropdown, or stay on org overview for the broad picture."
           />
         )}
+        </motion.div>
+        </AnimatePresence>
       </div>
       {!showOrgOverview && insights.employee?.role === "intern" && (
         <div className="mx-auto max-w-5xl px-3 pb-20 sm:px-6 sm:pb-5">

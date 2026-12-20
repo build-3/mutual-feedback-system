@@ -1,7 +1,5 @@
+import PageSkeleton from "@/components/ui/PageSkeleton"
+
 export default function Loading() {
-  return (
-    <div className="flex min-h-screen items-center justify-center">
-      <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-brand-sky border-t-transparent" />
-    </div>
-  )
+  return <PageSkeleton variant="dashboard" message="pulling together the latest team signal…" />
 }
