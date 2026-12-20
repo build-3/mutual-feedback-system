@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { BrandPanel, SectionHeading, badgeClasses } from "@/components/ui/brand"
+import { InlineLoader } from "@/components/ui/PageLoader"
 
 type Person = {
   employee_id: string
@@ -89,7 +90,7 @@ export default function SponsorAssignment() {
   }
 
   if (loading) {
-    return <div className="animate-pulse text-muted text-sm py-6">loading probation list...</div>
+    return <div className="py-6"><InlineLoader message="loading probation list…" /></div>
   }
   if (error) {
     return <div className="text-[#d35b52] text-sm py-6">{error}</div>

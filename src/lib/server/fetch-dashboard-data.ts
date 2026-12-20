@@ -184,7 +184,6 @@ export async function buildInsightsPayload(
     responses: ResponseRow[]
   }
 
-  const empMap = new Map(employees.map(e => [e.id, e]))
   const empNameById = new Map(employees.map(e => [e.id, e.name]))
   const nameCounts: Record<string, number> = {}
   for (const e of employees) {
@@ -424,7 +423,7 @@ export async function buildInsightsPayload(
     }
   }
 
-  employeeMetricsMap.forEach((metrics, empId) => {
+  employeeMetricsMap.forEach((metrics) => {
     for (const sub of metrics.receivedSubmissions) {
       const sd = sub.created_at
       for (const ans of sub.answers) {

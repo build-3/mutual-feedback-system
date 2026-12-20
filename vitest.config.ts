@@ -2,6 +2,9 @@ import { defineConfig } from "vitest/config"
 import path from "node:path"
 
 export default defineConfig({
+  // tsconfig says jsx: "preserve" (Next compiles JSX itself). Component tests
+  // need esbuild to compile it, with the React 17+ automatic runtime.
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       // Mirrors the "@/*" -> "./src/*" path alias in tsconfig.json. Without it,

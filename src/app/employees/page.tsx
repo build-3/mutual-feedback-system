@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/brand"
 import { SCREEN_ACCENTS, getRoleAccent, getRoleLabel } from "@/lib/brand"
 import { Employee } from "@/lib/types"
+import { InlineLoader } from "@/components/ui/PageLoader"
 
 const employeesAccent = SCREEN_ACCENTS.employees
 
@@ -256,9 +257,8 @@ export default function EmployeesPage() {
                     team list
                   </div>
                   {loading ? (
-                    <div className="mt-1 flex items-center gap-3">
-                      <div className="h-8 w-8 animate-spin rounded-full border-[3px] border-brand-sage border-t-transparent" />
-                      <span className="text-sm text-muted">loading the roster...</span>
+                    <div className="mt-1">
+                      <InlineLoader message="loading the roster…" />
                     </div>
                   ) : (
                     <h2 className="mt-1 text-2xl font-bold tracking-[-0.05em] text-ink">

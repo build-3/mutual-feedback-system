@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import Navbar from "@/components/Navbar"
 import { useLiveRefresh } from "@/hooks/useLiveRefresh"
+import PageLoader from "@/components/ui/PageLoader"
 import {
   BrandPanel,
   EmptyState,
@@ -171,21 +172,7 @@ export default function LeaderboardPage() {
           </BrandPanel>
         )}
 
-        {loading && !data && (
-          <div className="mt-6 space-y-2.5" aria-busy="true" aria-label="loading the leaderboard">
-            {[0, 1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="flex items-center gap-3 rounded-[22px] border border-line bg-white/70 p-3.5">
-                <div className="skeleton h-6 w-6 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
-                <div className="skeleton h-9 w-9 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
-                <div className="flex-1 space-y-1.5">
-                  <div className="skeleton h-3.5 w-1/3 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
-                  <div className="skeleton h-3 w-1/2 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
-                </div>
-                <div className="skeleton h-7 w-10 rounded-full" style={{ animationDelay: `${i * 80}ms` }} />
-              </div>
-            ))}
-          </div>
-        )}
+        {loading && !data && <PageLoader message="loading the leaderboard…" />}
 
         {data && (
           <div aria-busy={loading} className={loading ? "opacity-60 transition-opacity duration-300" : "transition-opacity duration-300"}>

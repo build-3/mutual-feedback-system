@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/brand"
 import FormattedAnswer from "@/components/FormattedAnswer"
 import { contributionKeyToLabel } from "@/lib/insights-helpers"
+import { InlineLoader } from "@/components/ui/PageLoader"
 
 type FeedbackAnswer = {
   question_key: string
@@ -236,7 +237,7 @@ export default function ProbationSection({ employeeId }: { employeeId?: string }
   if (loading) {
     return (
       <div className="py-6">
-        <div className="animate-pulse text-muted text-sm">loading probation data...</div>
+        <InlineLoader message="loading probation data…" />
       </div>
     )
   }

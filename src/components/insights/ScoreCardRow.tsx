@@ -1,7 +1,7 @@
 "use client"
 
 import { memo } from "react"
-import { NumericMetric } from "@/hooks/useEmployeeInsights"
+import type { NumericMetric } from "@/app/insights/types"
 import { getScoreColor } from "@/lib/insights-helpers"
 import { BrandPanel, Eyebrow } from "@/components/ui/brand"
 

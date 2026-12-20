@@ -1,5 +1,5 @@
-import PageSkeleton from "@/components/ui/PageSkeleton"
+import PageLoader from "@/components/ui/PageLoader"
 
 export default function Loading() {
-  return <PageSkeleton variant="dashboard" message="pulling together the latest team signal…" />
+  return <PageLoader fullScreen message="pulling together the latest team signal…" />
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 import dynamic from "next/dynamic"
 import Navbar from "@/components/Navbar"
 import { useLiveRefresh } from "@/hooks/useLiveRefresh"
+import PageLoader from "@/components/ui/PageLoader"
 import { BrandPanel, EmptyState, SectionHeading, SegmentedControl, StatPill, buttonClasses } from "@/components/ui/brand"
 import { cycleFromKey } from "@/lib/cycles"
 import { ORG_VOICE_LABEL } from "@/lib/brand"
@@ -105,17 +106,7 @@ export default function ModPage() {
     return (
       <div className="min-h-screen bg-canvas">
         <Navbar />
-        <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
-          <div className="skeleton h-4 w-20 rounded-full" />
-          <div className="skeleton mt-3 h-10 w-72 max-w-full rounded-2xl" />
-          <div className="skeleton mt-2 h-5 w-96 max-w-full rounded-2xl" />
-          <div className="mt-6 grid grid-cols-3 gap-3">
-            {[0, 1, 2].map(i => <div key={i} className="skeleton h-16 rounded-[22px]" />)}
-          </div>
-          {[0, 1, 2].map(i => (
-            <div key={i} className="skeleton mt-4 h-40 rounded-[28px]" style={{ animationDelay: `${i * 120}ms` }} />
-          ))}
-        </div>
+        <PageLoader message="loading the response queue…" />
       </div>
     )
   }

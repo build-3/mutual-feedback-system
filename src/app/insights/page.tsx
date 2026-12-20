@@ -6,6 +6,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useSearchParams } from "next/navigation"
 import { AnimatePresence, motion, type Variants } from "framer-motion"
 import Navbar from "@/components/Navbar"
+import PageLoader from "@/components/ui/PageLoader"
 import { LiveIndicator, LiveToast, TopProgressBar, type LiveStatus } from "@/components/ui/live"
 import { useLiveRefresh } from "@/hooks/useLiveRefresh"
 import {
@@ -20,7 +21,7 @@ import { patchUrl, rangeFromParam } from "@/lib/insights-url"
 import { cycleFor, cycleFromKey, shiftCycle } from "@/lib/cycles"
 import type { Employee, FeedbackResponse } from "@/lib/types"
 import { filterSubmissionsByRange } from "@/lib/insights-helpers"
-import type { SubmissionWithDetails } from "./types"
+import { emptyOrgMetrics, type EmployeeMetrics, type GivenFeedbackSummaryItem, type NumericMetric, type OrgMetrics, type SubmissionWithDetails } from "./types"
 import ProfileHeader from "@/components/insights/ProfileHeader"
 import ScoreCardRow from "@/components/insights/ScoreCardRow"
 import ITPArchetypeBadge from "@/components/insights/ITPArchetypeBadge"
@@ -68,54 +69,11 @@ const staggerItem: Variants = {
   show: { opacity: 1, y: 0, transition: viewTransition },
 }
 
-type EmployeeMetrics = {
-  employeeId: string
-  employeeName: string
-  receivedSubmissions: SubmissionWithDetails[]
-  givenSubmissions: SubmissionWithDetails[]
-  selfSubmissions: SubmissionWithDetails[]
-  metrics: Record<string, { key: string; values: number[]; avg: number; count: number }>
-  contributionCounts: Record<string, number>
-  contributionRaters: Record<string, string[]>
-  archetypeCounts: Record<string, number>
-  lastFeedbackDate: string | null
-  givenFeedbackSummary: { employeeId: string | null; employeeName: string; date: string; submissionId: string }[]
-  scoreTimeline: Record<string, { date: string; value: number }[]>
-  textFeedbackGrouped: Record<string, string[]>
-}
-
-type OrgMetrics = {
-  totalEmployees: number
-  totalSubmissions: number
-  totalInterns: number
-  totalFullTimers: number
-  avgTrustBattery: number | null
-  avgPurposeAlignment: number | null
-  avgRecommendRating: number | null
-  avgNps: number | null
-  contributionDistribution: Record<string, number>
-  archetypeDistribution: Record<string, number>
-  feedbackByType: Record<string, number>
-  employeesWithFeedback: number
-  employeesWithoutFeedback: number
-  recentActivity: SubmissionWithDetails[]
-  tealAvg: { selfManagement: number | null; wholeness: number | null; purpose: number | null }
-  npsBreakdown: { promoters: number; passives: number; detractors: number; npsScore: number | null; promoterNames: string[]; passiveNames: string[]; detractorNames: string[] }
-  scoreDistributions: Record<string, number[]>
-  avgMetricsMap: Record<string, number>
-  participationByEmployee: Record<string, number>
-  employeeIdsWithFeedback: string[]
-  valueStrengthCounts: Record<string, number>
-  valueImprovementCounts: Record<string, number>
-}
-
 export default function InsightsPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-canvas flex items-center justify-center">
-          <div className="skeleton h-9 w-32 rounded-full" />
-        </div>
+        <PageLoader fullScreen message="pulling together the latest team signal…" />
       }
     >
       <InsightsContent />
@@ -127,29 +85,7 @@ function SkeletonShell() {
   return (
     <div className="min-h-screen">
       <Navbar />
-      <div className="mx-auto max-w-5xl px-3 pt-3 sm:pt-8 sm:px-6 animate-fade-in">
-        <div className="flex items-center gap-2 mb-4">
-          <div className="skeleton h-4 w-16 rounded-full" />
-        </div>
-        <div className="skeleton h-10 w-64 rounded-2xl mb-2" />
-        <div className="skeleton h-5 w-80 max-w-full rounded-2xl mb-6" />
-        <div className="flex flex-wrap items-center gap-3 border-b border-line pb-4 mb-5">
-          <div className="skeleton h-10 w-32 rounded-full" />
-          <div className="skeleton h-10 w-56 rounded-full sm:ml-auto" />
-          <div className="skeleton h-10 w-44 rounded-full" />
-        </div>
-        <div className="space-y-4">
-          <div className="skeleton h-40 rounded-3xl" />
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {[1, 2, 3, 4].map(i => <div key={i} className="skeleton h-20 rounded-2xl" style={{ animationDelay: `${i * 90}ms` }} />)}
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="skeleton h-64 rounded-3xl" />
-            <div className="skeleton h-64 rounded-3xl" />
-          </div>
-        </div>
-        <p className="mt-6 text-center text-sm text-muted motion-safe:animate-pulse">pulling together the latest team signal…</p>
-      </div>
+      <PageLoader message="pulling together the latest team signal…" />
     </div>
   )
 }
@@ -202,6 +138,8 @@ function InsightsContent() {
   // response for an old cycle can never overwrite the cycle on screen.
   const requestSeq = useRef(0)
   const lastPayloadText = useRef<string | null>(null)
+  // Fingerprint of the data on screen, from the last full payload.
+  const lastVersion = useRef<string | null>(null)
   const knownSubmissionIds = useRef<Set<string> | null>(null)
   const [liveStatus, setLiveStatus] = useState<LiveStatus>("live")
   const [lastUpdated, setLastUpdated] = useState<number | null>(null)
@@ -228,11 +166,30 @@ function InsightsContent() {
       // "this cycle" label for up to 90s after a reset. Keying the URL on the
       // cycle makes the cache entry change the instant the cycle rolls.
       const resolvedCycle = cycleKey ?? cycleFor().key
+      const query = `range=${dateRange}&cycle=${resolvedCycle}`
+
+      // Background refresh: ask the cheap version route first. If the data
+      // behind this view has not changed, stop here and skip the full payload.
+      // A failed version check falls through to a full fetch.
+      if (silent && lastVersion.current) {
+        const versionRes = await fetch(`/api/insights/version?${query}`, { cache: "no-store" }).catch(() => null)
+        if (seq !== requestSeq.current) return
+        if (versionRes?.ok) {
+          const { version } = (await versionRes.json().catch(() => ({}))) as { version?: string }
+          if (seq !== requestSeq.current) return
+          if (version && version === lastVersion.current) {
+            setLastUpdated(Date.now())
+            setLiveStatus("live")
+            return
+          }
+        }
+      }
+
       // Background refreshes skip the browser cache: the route allows a 30s
       // private cache, which would otherwise hand the poll back its own
       // previous answer and make "live" a lie.
       const res = await fetch(
-        `/api/insights/data?range=${dateRange}&cycle=${resolvedCycle}`,
+        `/api/insights/data?${query}`,
         silent ? { cache: "no-store" } : undefined
       )
       const text = await res.text()
@@ -243,8 +200,14 @@ function InsightsContent() {
 
       setLastUpdated(Date.now())
       setLiveStatus("live")
-      if (text === lastPayloadText.current) return
-      lastPayloadText.current = text
+      lastVersion.current = typeof payload.version === "string" ? payload.version : null
+      // Compare the data without its version: the version is global, so it can
+      // move for a change in another cycle while this view's data stays equal.
+      const { version: _version, ...data } = payload
+      void _version
+      const dataText = JSON.stringify(data)
+      if (dataText === lastPayloadText.current) return
+      lastPayloadText.current = dataText
 
       const submissions = (payload.submissions || []) as SubmissionWithDetails[]
       const ids = new Set(submissions.map((s) => s.submission.id))
@@ -427,13 +390,13 @@ function InsightsContent() {
         receivedSubmissions: [] as SubmissionWithDetails[],
         givenSubmissions: [] as SubmissionWithDetails[],
         selfSubmissions: [] as SubmissionWithDetails[],
-        metrics: {} as Record<string, any>,
+        metrics: {} as Record<string, NumericMetric>,
         contributionCounts: {} as Record<string, number>,
         contributionRaters: {} as Record<string, string[]>,
         archetypeCounts: {} as Record<string, number>,
         lastFeedbackDate: null as string | null,
-        givenFeedbackSummary: [] as any[],
-        scoreTimeline: {} as Record<string, any>,
+        givenFeedbackSummary: [] as GivenFeedbackSummaryItem[],
+        scoreTimeline: {} as Record<string, { date: string; value: number }[]>,
         textFeedbackGrouped: {} as Record<string, string[]>,
       }
     }
@@ -493,21 +456,7 @@ function InsightsContent() {
     )
   }
 
-  const usePrecomputedOrg = orgMetricsData ?? {
-    totalEmployees: employees.length,
-    totalSubmissions: 0,
-    totalInterns: 0, totalFullTimers: 0,
-    avgTrustBattery: null, avgPurposeAlignment: null, avgRecommendRating: null, avgNps: null,
-    contributionDistribution: {}, archetypeDistribution: {},
-    feedbackByType: {},
-    employeesWithFeedback: 0, employeesWithoutFeedback: employees.length,
-    recentActivity: [],
-    tealAvg: { selfManagement: null, wholeness: null, purpose: null },
-    npsBreakdown: { promoters: 0, passives: 0, detractors: 0, npsScore: null, promoterNames: [], passiveNames: [], detractorNames: [] },
-    scoreDistributions: {}, avgMetricsMap: {}, participationByEmployee: {},
-    employeeIdsWithFeedback: [],
-    valueStrengthCounts: {}, valueImprovementCounts: {},
-  }
+  const usePrecomputedOrg: OrgMetrics = orgMetricsData ?? emptyOrgMetrics(employees.length)
 
   const insights = employeeInsights
 
@@ -608,7 +557,7 @@ function InsightsContent() {
         >
         {showOrgOverview ? (
           <OrgOverview
-            orgMetrics={usePrecomputedOrg as any}
+            orgMetrics={usePrecomputedOrg}
             build3Submissions={build3Submissions}
             employees={employees}
             responsesByAnswer={responsesByAnswer}
@@ -634,12 +583,12 @@ function InsightsContent() {
               />
             </motion.div>
             <motion.div variants={staggerItem}>
-              <ScoreCardRow metrics={insights.metrics as any} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
+              <ScoreCardRow metrics={insights.metrics} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
             </motion.div>
             {hasDetailedData && (
               <>
                 <motion.div variants={staggerItem} className="grid gap-3 sm:gap-4 lg:grid-cols-2">
-                  <CompetencyRadar metrics={insights.metrics as any} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
+                  <CompetencyRadar metrics={insights.metrics} orgAvgMetrics={usePrecomputedOrg.avgMetricsMap} />
                   <ContributionChart contributionCounts={insights.contributionCounts} contributionRaters={insights.contributionRaters} />
                 </motion.div>
                 <motion.div variants={staggerItem}>

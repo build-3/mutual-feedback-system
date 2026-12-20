@@ -9,7 +9,7 @@ import {
   RadarChart,
   Tooltip,
 } from "recharts"
-import { NumericMetric } from "@/hooks/useEmployeeInsights"
+import type { NumericMetric } from "@/app/insights/types"
 import { CHART_COLORS } from "@/lib/brand"
 import { getScoreColor } from "@/lib/insights-helpers"
 import { BrandPanel, Eyebrow } from "@/components/ui/brand"

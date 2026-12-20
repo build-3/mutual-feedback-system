@@ -1,5 +1,5 @@
-import PageSkeleton from "@/components/ui/PageSkeleton"
+import PageLoader from "@/components/ui/PageLoader"
 
 export default function Loading() {
-  return <PageSkeleton variant="form" message="getting your feedback form ready…" />
+  return <PageLoader fullScreen message="getting your feedback form ready…" />
 }

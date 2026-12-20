@@ -39,6 +39,7 @@ import VoiceRecorderBar, {
 } from "@/components/VoiceRecorderBar"
 import SelfReviewStep, { SelfReviewSidebar } from "@/components/SelfReviewStep"
 import BirthdayDialog from "@/components/BirthdayDialog"
+import OrbLoader from "@/components/ui/OrbLoader"
 
 type SelfFeedbackAnswer = {
   question_key: string
@@ -467,7 +468,7 @@ export default function FeedbackPage() {
     const step = (phase === "self_review" ? 1 : currentQ + 1 + (hasReviewStep ? 1 : 0)) + introSteps
     const pct = qCount > 0 ? Math.round((step / qCount) * 100) : 0
     return { progress: Math.max(pct, 5), totalSteps: qCount, currentStep: step }
-  }, [phase, stages, currentStageIndex, currentQ, questions.length, adhocSkipped, build3Skipped, hasReviewStep])
+  }, [phase, stages, currentStageIndex, currentQ, questions.length, adhocSkipped, build3Skipped, hasReviewStep, feedbackPath])
   const pathOptions = getFeedbackPathOptions()
 
   // State advances immediately — the transition below is a purely visual
@@ -2083,7 +2084,7 @@ export default function FeedbackPage() {
 
             {phase === "submitting" && (
               <BrandPanel accent={feedbackAccent} tone="soft" className="p-8 text-center">
-                <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-[3px] border-brand-peach border-t-transparent" />
+                <div className="mb-4 flex justify-center"><OrbLoader size={64} /></div>
                 <div className="text-lg font-semibold tracking-[-0.03em] text-ink">
                   sending it through
                 </div>

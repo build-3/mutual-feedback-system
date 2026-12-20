@@ -1,7 +1,5 @@
+import PageLoader from "@/components/ui/PageLoader"
+
 export default function Loading() {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-canvas">
-      <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-brand-sky border-t-transparent" />
-    </div>
-  )
+  return <PageLoader fullScreen message="loading…" />
 }

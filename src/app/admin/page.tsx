@@ -5,6 +5,7 @@ import Link from "next/link"
 import dynamic from "next/dynamic"
 import { SectionHeading } from "@/components/ui/brand"
 import { useLiveRefresh } from "@/hooks/useLiveRefresh"
+import PageLoader from "@/components/ui/PageLoader"
 import type {
   Employee,
   FeedbackSubmission,
@@ -191,22 +192,8 @@ export default function AdminPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#fffaf5]" aria-busy="true" aria-label="loading control room">
-        <div className="mx-auto max-w-5xl px-4 pt-8 sm:px-6 animate-fade-in">
-          <div className="skeleton mb-6 h-3 w-24 rounded-full" />
-          <div className="skeleton h-4 w-16 rounded-full" />
-          <div className="skeleton mt-3 h-10 w-64 rounded-2xl" />
-          <div className="skeleton mt-2 h-5 w-72 max-w-full rounded-2xl" />
-          <div className="mt-6 flex flex-wrap gap-2 border-b border-line pb-4">
-            {[0, 1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="skeleton h-9 w-24 rounded-full" style={{ animationDelay: `${i * 70}ms` }} />
-            ))}
-          </div>
-          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton h-24 rounded-[22px]" />)}
-          </div>
-          <div className="skeleton mt-4 h-72 rounded-[28px]" />
-        </div>
+      <div className="min-h-screen bg-[#fffaf5]">
+        <PageLoader fullScreen message="loading the control room…" />
       </div>
     )
   }
