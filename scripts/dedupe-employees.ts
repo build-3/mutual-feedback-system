@@ -63,7 +63,9 @@ async function main() {
     const key = e.email!.toLowerCase()
     groups.set(key, [...(groups.get(key) ?? []), e])
   }
-  const dupes = [...groups.entries()].filter(([, rows]) => rows.length > 1)
+  // Array.from, not spread: the repo tsconfig targets ES5, where spreading a
+  // Map iterator needs downlevelIteration.
+  const dupes = Array.from(groups.entries()).filter(([, rows]) => rows.length > 1)
 
   if (!dupes.length) {
     console.log("No duplicated emails. Nothing to do.")
