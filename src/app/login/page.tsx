@@ -8,6 +8,7 @@ import { PillarMark } from '@/components/ui/brand'
 const ERROR_MESSAGES: Record<string, string> = {
   unauthorized: 'only @build3.org accounts can access this.',
   auth_failed: 'something went wrong with sign-in. try again.',
+  deactivated: 'this account is no longer active. ask an admin if this is a mistake.',
 }
 
 export default function LoginPage() {

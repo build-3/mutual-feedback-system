@@ -18,11 +18,16 @@ export async function GET() {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
+  // Probation access needs an active roster record, for deciders too.
+  if (!auth.employee) {
+    return NextResponse.json({ error: "Probation access required." }, { status: 403 })
+  }
+
   const email = auth.user.email
   let sponsoredIds: string[] = []
 
   // Deciders need no sponsor lookup; everyone else might be somebody's sponsor.
-  if (!isProbationDecider(email) && auth.employee) {
+  if (!isProbationDecider(email)) {
     const { data, error } = await getSupabaseAdmin()
       .from("employees")
       .select("id")

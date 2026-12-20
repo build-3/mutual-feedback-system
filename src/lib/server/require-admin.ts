@@ -70,6 +70,23 @@ function setCachedEmployee(email: string, data: { id: string; name: string; role
 }
 
 /**
+ * Drop every cached employee. Call after a role or is_active change, so a
+ * demotion or deactivation takes effect on the next request in this process
+ * rather than after the 2-minute TTL.
+ */
+export function clearEmployeeCache() {
+  employeeByEmailCache.clear()
+}
+
+/**
+ * lookupEmployee result for a row with is_active = false. Distinct from null
+ * ("no row") so that every guard can refuse a deactivated person. A signed-in
+ * @build3.org user with no row at all is still allowed where requireAuth is
+ * enough, by design.
+ */
+export const INACTIVE = "inactive" as const
+
+/**
  * Resolve the authenticated user's email.
  * Uses x-verified-email header set by middleware (skips expensive getUser() call).
  * Falls back to full Supabase auth if header is missing.
@@ -103,7 +120,8 @@ async function resolveUserEmail(): Promise<string | null> {
 }
 
 /**
- * Look up employee by email with in-memory caching.
+ * Look up employee by email with in-memory caching. Returns INACTIVE for a
+ * deactivated row and null when no row exists.
  */
 async function lookupEmployee(email: string) {
   const cached = getCachedEmployee(email)
@@ -118,8 +136,9 @@ async function lookupEmployee(email: string) {
 
   if (error || !employee) return null
   // Deactivated employees keep a valid Google session until it expires —
-  // without this check they retain full app (and admin) access.
-  if (employee.is_active === false) return null
+  // without this check they retain full app (and admin) access. Inactive rows
+  // are never cached, so reactivation also takes effect at once.
+  if (employee.is_active === false) return INACTIVE
 
   const normalized = { id: employee.id, name: employee.name, role: employee.role, email: employee.email ?? null, birthday: employee.birthday ?? null }
   setCachedEmployee(email, normalized)
@@ -154,6 +173,15 @@ export async function requireAdmin(): Promise<
   }
 
   const employee = await lookupEmployee(email)
+  if (employee === INACTIVE) {
+    return {
+      error: NextResponse.json(
+        { error: "This account is deactivated." },
+        { status: 403 }
+      ),
+    }
+  }
+
   if (!employee) {
     return {
       error: NextResponse.json(
@@ -203,6 +231,15 @@ export async function requireAdminOrFullTimer(): Promise<
   }
 
   const employee = await lookupEmployee(email)
+  if (employee === INACTIVE) {
+    return {
+      error: NextResponse.json(
+        { error: "This account is deactivated." },
+        { status: 403 }
+      ),
+    }
+  }
+
   if (!employee) {
     return {
       error: NextResponse.json(
@@ -227,6 +264,7 @@ export async function requireAdminOrFullTimer(): Promise<
 /**
  * Verify the current request is from any authenticated @build3.org user.
  * Returns their employee record if found (or null if no employee record).
+ * A deactivated employee (is_active = false) is refused with 403.
  */
 export async function requireAuth(): Promise<
   | { user: { email: string }; employee: { id: string; name: string; role: string; email: string | null; birthday: string | null;  } | null; error?: never }
@@ -243,6 +281,15 @@ export async function requireAuth(): Promise<
   }
 
   const employee = await lookupEmployee(email)
+  if (employee === INACTIVE) {
+    return {
+      error: NextResponse.json(
+        { error: "This account is deactivated." },
+        { status: 403 }
+      ),
+    }
+  }
+
   return { user: { email }, employee: employee ?? null }
 }
 
@@ -273,6 +320,17 @@ export async function requireMod(): Promise<
   }
 
   if (!MOD_EMAILS.includes(email)) {
+    return {
+      error: NextResponse.json(
+        { error: "Not found." },
+        { status: 403 }
+      ),
+    }
+  }
+
+  // The allowlist is the authority, so no employee row is needed — but a
+  // moderator whose row was deactivated loses the console with everyone else.
+  if ((await lookupEmployee(email)) === INACTIVE) {
     return {
       error: NextResponse.json(
         { error: "Not found." },

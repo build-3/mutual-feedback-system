@@ -14,7 +14,7 @@ export async function PATCH(request: Request) {
   const auth = await requireAuth()
   if (auth.error) return auth.error
 
-  if (!isProbationDecider(auth.user.email)) {
+  if (!auth.employee || !isProbationDecider(auth.user.email)) {
     return NextResponse.json(
       { error: "Only probation deciders can change a joining date." },
       { status: 403 }

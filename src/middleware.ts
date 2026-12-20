@@ -64,9 +64,9 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next({ request: { headers: cleanRequestHeaders() } })
   }
 
-  // Google Chat interactive callback for Kudos++ button. Authenticated at
-  // the route level via Bearer JWT from chat@system.gserviceaccount.com,
-  // not via user session cookie.
+  // Retired Google Chat callback for the old Kudos++ button. The route now
+  // refuses every POST without reading it (410) and only answers a GET health
+  // check, so it needs no session.
   if (pathname === '/api/kudos/react') {
     return NextResponse.next({ request: { headers: cleanRequestHeaders() } })
   }

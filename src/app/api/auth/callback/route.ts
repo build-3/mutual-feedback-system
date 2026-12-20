@@ -44,11 +44,19 @@ export async function GET(request: Request) {
         // instead, so an already-duplicated roster stops multiplying.
         const { data: matches } = await supabaseAdmin
           .from('employees')
-          .select('id')
+          .select('id, is_active')
           .ilike('email', email)
           .order('created_at', { ascending: true })
           .limit(1)
         const existing = matches?.[0]
+
+        // A hidden (deactivated) person must not get a fresh last_signin — it
+        // would restart their 30-day window and keep them in the app after
+        // offboarding.
+        if (existing && existing.is_active === false) {
+          await supabase.auth.signOut()
+          return NextResponse.redirect(`${origin}/login?error=deactivated`)
+        }
 
         if (!existing) {
           const { data: newEmp } = await supabaseAdmin

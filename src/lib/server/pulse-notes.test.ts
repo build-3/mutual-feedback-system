@@ -55,6 +55,35 @@ describe("rejectionReason — reviewer anonymity", () => {
   })
 })
 
+describe("rejectionReason — names are literal text", () => {
+  // Names are user-entered. Unescaped, "Test (Intern" threw a SyntaxError
+  // inside the filter and aborted the whole org Pulse run.
+  const odd = ["Test (Intern", "Dev C++", "Who ???", "Sam Jr)", "Rahul [abc", "A.k.a Kumar"]
+
+  it("does not throw for regex metacharacters in roster names", () => {
+    for (const name of odd) {
+      expect(() =>
+        rejectionReason("hi ronak — a short heads-up about this cycle.", ctx({ rosterNames: [...ROSTER, name] }))
+      ).not.toThrow()
+    }
+  })
+
+  it("still catches such a name when the draft uses it", () => {
+    expect(
+      rejectionReason("hi ronak — (intern said this came up.", ctx({ rosterNames: [...ROSTER, "Test (Intern"] }))
+    ).toMatch(/\(intern/i)
+    expect(
+      rejectionReason("hi ronak — c++ raised it.", ctx({ rosterNames: [...ROSTER, "Dev C++"] }))
+    ).toMatch(/c\+\+/i)
+  })
+
+  it("treats a dot in a name as a dot, not a wildcard", () => {
+    expect(
+      rejectionReason("hi ronak — this is about the ark project.", ctx({ rosterNames: [...ROSTER, "a.k. Rao"] }))
+    ).toBeNull()
+  })
+})
+
 describe("rejectionReason — no verbatim quotation", () => {
   const feedback =
     "he often disappears mid sprint and the rest of us pick up the slack without being asked"

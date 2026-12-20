@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { getSupabaseAdmin } from "@/lib/server/supabase-admin"
-import { requireAdmin, requireAdminOrFullTimer, requireAuth } from "@/lib/server/require-admin"
+import { clearEmployeeCache, requireAdmin, requireAdminOrFullTimer, requireAuth } from "@/lib/server/require-admin"
 import { checkJoiningDate } from "@/lib/probation-dates"
 
 function normalizeName(name: string) {
@@ -223,6 +223,10 @@ export async function PATCH(request: Request) {
       )
     }
 
+    // A role or is_active change must apply to the next request, not after
+    // the 2-minute employee cache expires.
+    clearEmployeeCache()
+
     return NextResponse.json({ status: "updated" })
   } catch (error) {
     const message = error instanceof Error ? error.message : "Request is invalid."
@@ -281,6 +285,8 @@ export async function DELETE(request: Request) {
         { status: 400 }
       )
     }
+
+    clearEmployeeCache()
 
     return NextResponse.json({ status: "deleted" })
   } catch (error) {

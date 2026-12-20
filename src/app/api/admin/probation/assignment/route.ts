@@ -8,9 +8,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 type Auth = Awaited<ReturnType<typeof requireAuth>>
 
-/** Admin-page access: the admin role, or a probation decider. */
+/**
+ * Admin-page access: the admin role, or a probation decider. Both need an
+ * active employee record (requireAuth refuses deactivated rows).
+ */
 function mayAssign(auth: Exclude<Auth, { error: NextResponse }>): boolean {
-  return auth.employee?.role === "admin" || isProbationDecider(auth.user.email)
+  if (!auth.employee) return false
+  return auth.employee.role === "admin" || isProbationDecider(auth.user.email)
 }
 
 function readId(value: unknown): string | null | undefined | "invalid" {

@@ -205,6 +205,11 @@ function longestSharedRun(text: string, source: string): number {
   return best
 }
 
+/** Escape a string for literal use inside a RegExp. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
 /** A run this long is a quotation, not a coincidence of common phrasing. */
 const VERBATIM_RUN_LIMIT = 7
 
@@ -250,7 +255,10 @@ export function rejectionReason(text: string, ctx: SanitiseContext): string | nu
       // Single initials and very short tokens collide with ordinary words.
       if (token.length < 3) continue
       if (allowed.has(token)) continue
-      if (new RegExp(`[^a-z]${token}[^a-z]`).test(lower)) {
+      // Names are user-entered ("Test (Intern", "Dev C++"), so match them as
+      // literal text. Unescaped, one such name threw a SyntaxError here and
+      // aborted the whole org Pulse run.
+      if (new RegExp(`[^a-z]${escapeRegExp(token)}[^a-z]`).test(lower)) {
         return `names another teammate ("${part}")`
       }
     }
@@ -418,7 +426,14 @@ export async function draftNote(
     return { text: fallback, source: "template", fallbackReason: "model unavailable" }
   }
 
-  const reason = rejectionReason(draft, sanitiseCtx)
+  // Keep the "never throws" promise even if a filter fails: a filter error
+  // rejects this one draft, never the whole run.
+  let reason: string | null
+  try {
+    reason = rejectionReason(draft, sanitiseCtx)
+  } catch (err) {
+    reason = `safety filter error: ${err instanceof Error ? err.message : "unknown"}`
+  }
   if (reason) {
     console.warn(`[pulse-notes] rejected draft for ${person.name}: ${reason}`)
     return { text: fallback, source: "template", fallbackReason: reason }

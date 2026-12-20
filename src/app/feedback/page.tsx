@@ -255,9 +255,11 @@ export default function FeedbackPage() {
         }
         setSubmitter(me)
         // Draft hygiene: a draft saved under a different account (shared
-        // machine) must not leak into this session — wipe it and reset.
+        // machine) must not leak into this session — wipe it and reset. A
+        // draft with no owner is treated as foreign too: it cannot be proven
+        // to be this person's.
         const existingDraft = readDraft()
-        if (existingDraft?.userId && existingDraft.userId !== me.id) {
+        if (existingDraft && existingDraft.userId !== me.id) {
           clearDraft()
           resetFormRef.current?.()
         }
@@ -480,13 +482,24 @@ export default function FeedbackPage() {
   // Restore an in-progress draft after refresh/close so typed answers are
   // never lost. Runs once, after the history effect above, so its
   // replaceState wins and back-nav repairs target the restored screen.
+  //
+  // It waits for the signed-in employee (/api/me) and restores only a draft
+  // whose owner is that employee. Restoring before the owner is known showed
+  // one account's unsent answers to the next account on a shared browser.
+  // Waiting costs nothing: the identify screen cannot advance without
+  // `submitter` anyway.
   const draftLoadedRef = useRef(false)
   useEffect(() => {
     if (draftLoadedRef.current) return
+    if (!submitter) return
     draftLoadedRef.current = true
     if (isKudos) return
     const draft = readDraft()
     if (!draft) return
+    if (draft.userId !== submitter.id) {
+      clearDraft()
+      return
+    }
     // A draft from a different deep link belongs to another flow — drop it.
     if ((draft.deepLinkedPath ?? null) !== deepLinkedPath) {
       clearDraft()
@@ -532,17 +545,19 @@ export default function FeedbackPage() {
         }
       }
     }
-  }, [isKudos, deepLinkedPath, historyStateFor])
+  }, [isKudos, deepLinkedPath, historyStateFor, submitter])
 
   // Persist the draft on every meaningful change. Transient phases are
   // skipped: identify has nothing worth saving, and stage_complete/
   // submitting/done must not resurrect answers that were already sent.
   useEffect(() => {
-    if (!draftLoadedRef.current || isKudos) return
+    // Never write a draft without a known owner: an owner-less draft could
+    // later be restored into a different account.
+    if (!draftLoadedRef.current || isKudos || !submitter) return
     if (phase !== "route" && phase !== "questions" && phase !== "self_review") return
     const draft: FeedbackDraft = {
       savedAt: Date.now(),
-      userId: submitter?.id ?? null,
+      userId: submitter.id,
       deepLinkedPath,
       phase,
       currentQ,

@@ -284,7 +284,14 @@ export async function sendNotificationForSubmission(submissionId: string) {
 
   const supabaseAdmin = getSupabaseAdmin()
 
-  // Check if already notified (without locking — we set notified_at AFTER send)
+  // Check if already notified. This read is not a lock: notified_at is written
+  // only AFTER a successful send, so a process that dies mid-send leaves it
+  // NULL and /api/cron/notify-retry resends. The price is that two concurrent
+  // callers could both send. Keep it that way only while the callers cannot
+  // overlap: feedback-submit sends within seconds, and notify-retry only picks
+  // rows older than 5 minutes. Do not expose this function to any route a
+  // user can call repeatedly (the old /api/notify-chat did, and was removed
+  // for exactly this reason).
   const { data: submission, error: fetchError } = await supabaseAdmin
     .from("feedback_submissions")
     .select("id, submitted_by_id, feedback_for_id, feedback_type, notified_at")

@@ -57,4 +57,27 @@ describe("buildFeedbackTypeRows", () => {
     expect(row["Score [nps_score]"]).toBe("9")
     expect(row["Score [trust_battery]"]).toBe("80")
   })
+
+  // question_text comes from the submitter's request. One answer headed
+  // "Submitted By" used to blank the author on every row and forge its own.
+  it("never lets an answer header overwrite a metadata column", () => {
+    const subs = [
+      { id: "s1", submitted_by_id: "u1", feedback_for_id: null, feedback_type: "build3", created_at: "2026-12-01T10:00:00Z" },
+      { id: "s4", submitted_by_id: "u2", feedback_for_id: null, feedback_type: "build3", created_at: "2026-12-04T10:00:00Z" },
+    ]
+    const injected = [
+      { submission_id: "s1", question_key: "nps_score", question_text: "NPS", answer_value: "9" },
+      { submission_id: "s4", question_key: "nps_score", question_text: "NPS", answer_value: "7" },
+      { submission_id: "s4", question_key: "x_author", question_text: "Submitted By", answer_value: "Someone Else" },
+      { submission_id: "s4", question_key: "x_date", question_text: "Date", answer_value: "01/01/1999" },
+      { submission_id: "s4", question_key: "x_id", question_text: "Submission ID", answer_value: "fake" },
+    ]
+    const rows = buildFeedbackTypeRows("build3", subs, injected, empMap)
+    expect(rows.map((r) => r["Submitted By"])).toEqual(["Arjun T", "Varun Chawla"])
+    expect(rows.map((r) => r["Submission ID"])).toEqual(["s1", "s4"])
+    expect(rows[1]["Date"]).not.toBe("01/01/1999")
+    expect(rows[1]["Submitted By [x_author]"]).toBe("Someone Else")
+    expect(rows[1]["Date [x_date]"]).toBe("01/01/1999")
+    expect(rows[1]["Submission ID [x_id]"]).toBe("fake")
+  })
 })

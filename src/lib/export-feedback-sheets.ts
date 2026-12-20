@@ -41,6 +41,9 @@ export function formatAnswerForExport(answer: Pick<AnswerLike, "question_key" | 
     : answer.answer_value
 }
 
+/** Metadata columns of the per-type sheets; an answer column may never use these names. */
+const RESERVED_HEADERS = ["Submitted By", "Date", "Submission ID"] as const
+
 /**
  * One row per submission of the given type, one column per question, in the
  * order the form asks them. Submissions with no answers (abandoned forms) are
@@ -78,10 +81,19 @@ export function buildFeedbackTypeRows(
     const text = firstByKey.get(key)!.question_text || key
     textCounts.set(text, (textCounts.get(text) ?? 0) + 1)
   }
+  // question_text comes from the submitter's request, so it can equal a
+  // metadata column. Without this guard an answer headed "Submitted By" wrote
+  // into that column: it blanked the author on every row of the sheet and put
+  // a chosen name on the attacker's own row. Reserved names and any header
+  // already taken get the key appended until the header is unique.
+  const used = new Set<string>(RESERVED_HEADERS)
   const headerByKey = new Map<string, string>()
   for (const key of orderedKeys) {
     const text = firstByKey.get(key)!.question_text || key
-    headerByKey.set(key, (textCounts.get(text) ?? 0) > 1 ? `${text} [${key}]` : text)
+    let header = (textCounts.get(text) ?? 0) > 1 || used.has(text) ? `${text} [${key}]` : text
+    while (used.has(header)) header = `${header} [${key}]`
+    used.add(header)
+    headerByKey.set(key, header)
   }
 
   const rows: Record<string, string>[] = []
