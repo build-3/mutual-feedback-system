@@ -2,29 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import dynamic from "next/dynamic"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import { createClient } from "@/lib/supabase/client"
 import Navbar from "@/components/Navbar"
 import KudosCard from "@/components/KudosCard"
-import SearchableDropdown from "@/components/SearchableDropdown"
-const MatrixRating = dynamic(() => import("@/components/MatrixRating"), { ssr: false })
-const NpsScale = dynamic(() => import("@/components/NpsScale"), { ssr: false })
-const StarRating = dynamic(() => import("@/components/StarRating"), { ssr: false })
-const TrustSlider = dynamic(() => import("@/components/TrustSlider"), { ssr: false })
-const LabeledScale = dynamic(() => import("@/components/LabeledScale"), { ssr: false })
-const ValuesMultiSelect = dynamic(() => import("@/components/ValuesMultiSelect"), { ssr: false })
-import {
-  BrandPanel,
-  NoticeCard,
-  PillarMark,
-  SectionHeading,
-  StatPill,
-  buttonClasses,
-  fieldClasses,
-} from "@/components/ui/brand"
-import { SCREEN_ACCENTS, getFeedbackPathOptions, pathCollectsSelfReview, type FeedbackPath } from "@/lib/brand"
-import { VALUES_SEP, VALUES_VERSION_PREFIX, VALUES_WITH_TEXT_KEYS, getAvatarColor, getInitials } from "@/lib/insights-helpers"
+import { NoticeCard, buttonClasses } from "@/components/ui/brand"
+import { getFeedbackPathOptions, pathCollectsSelfReview, type FeedbackPath } from "@/lib/brand"
+import { VALUES_SEP, VALUES_VERSION_PREFIX, VALUES_WITH_TEXT_KEYS } from "@/lib/insights-helpers"
 import {
   Question,
   getQuestionsForPath,
@@ -37,95 +21,31 @@ import VoiceRecorderBar, {
   type VoiceBarState,
   type VoiceRecorderBarHandle,
 } from "@/components/VoiceRecorderBar"
-import SelfReviewStep, { SelfReviewSidebar } from "@/components/SelfReviewStep"
+import SelfReviewStep from "@/components/SelfReviewStep"
 import BirthdayDialog from "@/components/BirthdayDialog"
-import OrbLoader from "@/components/ui/OrbLoader"
-
-type SelfFeedbackAnswer = {
-  question_key: string
-  question_text: string
-  answer_value: string
-}
-
-type SelfFeedbackData = {
-  answers: SelfFeedbackAnswer[]
-}
-
-const VOICE_ENABLED = process.env.NEXT_PUBLIC_VOICE_ENABLED === "true"
-
-const VALID_PATHS = new Set<FeedbackPath>(["intern", "build3", "full_timer", "self", "adhoc"])
-
-type Phase = "identify" | "route" | "questions" | "self_review" | "stage_complete" | "submitting" | "done"
-
-/** Shape stored in window.history state entries so back/forward can restore
- *  (or safely refuse to restore) a form position. `gen` marks which "run" of
- *  the form the entry belongs to; `stagePath`/`stageIdx` pin the entry to a
- *  pipeline stage so back can never resurface a submitted or wiped stage. */
-type FormHistoryState = {
-  formPhase: Phase
-  formQ: number
-  stagePath: FeedbackPath | null
-  stageIdx: number
-  gen: number
-}
-
-/** Human-readable labels for stage pills in the stepper */
-const STAGE_LABELS: Record<FeedbackPath, string> = {
-  self: "self-reflection",
-  build3: "build3 feedback",
-  full_timer: "full timer review",
-  intern: "intern review",
-  adhoc: "quick note",
-}
-
-const feedbackAccent = SCREEN_ACCENTS.feedback
-
-/** Draft persistence — typed answers survive refreshes and accidental
- *  navigation. Stored in localStorage with a TTL; cleared on submit/reset. */
-const DRAFT_KEY = "b3-feedback-draft-v1"
-const DRAFT_TTL_MS = 12 * 60 * 60 * 1000
-
-type FeedbackDraft = {
-  savedAt: number
-  /** Employee id of the account the draft belongs to — a draft written by a
-   *  different signed-in user on the same machine must never be restored. */
-  userId: string | null
-  deepLinkedPath: FeedbackPath | null
-  phase: Phase
-  currentQ: number
-  answers: Record<string, string>
-  reviewAnswers: Record<string, string>
-  feedbackPath: FeedbackPath | null
-  intendedPath: FeedbackPath | null
-  stages: FeedbackPath[]
-  currentStageIndex: number
-  feedbackFor: Employee | null
-  selfFeedbackForTarget: SelfFeedbackData | null
-}
-
-function readDraft(): FeedbackDraft | null {
-  try {
-    const raw = window.localStorage.getItem(DRAFT_KEY)
-    if (!raw) return null
-    const draft = JSON.parse(raw) as FeedbackDraft
-    if (!draft || typeof draft.savedAt !== "number") return null
-    if (Date.now() - draft.savedAt > DRAFT_TTL_MS) {
-      window.localStorage.removeItem(DRAFT_KEY)
-      return null
-    }
-    return draft
-  } catch {
-    return null
-  }
-}
-
-function clearDraft() {
-  try {
-    window.localStorage.removeItem(DRAFT_KEY)
-  } catch {
-    // storage unavailable — nothing to clear
-  }
-}
+import {
+  DRAFT_KEY,
+  VALID_PATHS,
+  VOICE_ENABLED,
+  clearDraft,
+  feedbackAccent,
+  nextButtonLabel,
+  readDraft,
+  type FeedbackDraft,
+  type FormHistoryState,
+  type Phase,
+  type SelfFeedbackData,
+} from "./flow"
+import DoneScreen from "./_components/DoneScreen"
+import ProgressHeader from "./_components/ProgressHeader"
+import IdentifyStep from "./_components/IdentifyStep"
+import RouteStep from "./_components/RouteStep"
+import StageCompleteStep from "./_components/StageCompleteStep"
+import QuestionStep from "./_components/QuestionStep"
+import QuestionInput from "./_components/QuestionInput"
+import SubmittingStep from "./_components/SubmittingStep"
+import FeedbackSidebar from "./_components/FeedbackSidebar"
+import { DesktopStepActions, MobileStepActions } from "./_components/StepActions"
 
 export default function FeedbackPage() {
   const router = useRouter()
@@ -1401,394 +1321,48 @@ export default function FeedbackPage() {
       })
   }
 
-  function renderQuestion(question: Question) {
-    switch (question.type) {
-      case "employee_search":
-        return (
-          <SearchableDropdown
-            value={feedbackFor}
-            onChange={(employee) => {
-              setFeedbackFor(employee)
-              if (employee && (!submitter || employee.id !== submitter.id)) {
-                safeTimeout(() => {
-                  if (!mountedRef.current) return
-                  // On a peer path at question 0, fetch self-feedback and go to review
-                  if (pathCollectsSelfReview(feedbackPath) && currentQ === 0) {
-                    fetchSelfFeedbackAndAdvance(employee.id)
-                    return
-                  }
-                  if (currentQ < questions.length - 1) {
-                    animateTransition(true, () => setCurrentQ((prev) => prev + 1), historyStateFor("questions", currentQ + 1))
-                  }
-                }, 200)
-              }
-            }}
-            filterRole={question.employeeRole}
-            excludeEmployeeId={submitter?.id}
-            placeholder="search for a teammate..."
-          />
-        )
-      case "star_rating":
-        return (
-          <StarRating
-            value={Number(answers[question.key]) || 0}
-            onChange={(value) => setAnswerAndAdvance(question.key, String(value))}
-          />
-        )
-      case "matrix_rating":
-        return (
-          <MatrixRating
-            items={question.matrixItems || []}
-            values={Object.fromEntries(
-              (question.matrixItems || []).map((item) => [
-                item.key,
-                Number(answers[item.key]) || 0,
-              ])
-            )}
-            onChange={(key, value) => {
-              setAnswer(key, String(value))
-              if (matrixAdvanceTimer.current) {
-                clearTimeout(matrixAdvanceTimer.current)
-                matrixAdvanceTimer.current = null
-              }
-              const items = question.matrixItems || []
-              const allScored = items.every((item) =>
-                item.key === key ? value > 0 : Number(pendingAnswers.current[item.key]) > 0
-              )
-              if (allScored) {
-                matrixAdvanceTimer.current = safeTimeout(() => {
-                  if (mountedRef.current) goNextWithAnswers()
-                  matrixAdvanceTimer.current = null
-                }, 200)
-              }
-            }}
-          />
-        )
-      case "long_text": {
-        // Track which question the voice recorder targets
-        voiceQuestionKeyRef.current = question.key
-        return (
-          <>
-            <textarea
-              value={answers[question.key] || ""}
-              onChange={(event) => setAnswer(question.key, event.target.value)}
-              rows={5}
-              className={fieldClasses({ size: "lg" })}
-              placeholder="write it how you would say it."
-            />
-            {VOICE_ENABLED && (
-              <div className="mt-3">
-                <VoiceRecorderBar
-                  ref={voiceBarRef}
-                  onTranscript={handleVoiceTranscript}
-                  onStateChange={setVoiceState}
-                />
-              </div>
-            )}
-          </>
-        )
-      }
-      case "single_select":
-        return (
-          <div className="space-y-3">
-            {question.options?.map((option) => {
-              const active = answers[question.key] === option.key
 
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  onClick={() => setAnswerAndAdvance(question.key, option.key)}
-                  className={[
-                    "w-full rounded-[24px] border px-5 py-[18px] text-left transition-all",
-                    active
-                      ? "border-brand-peach bg-brand-peach text-ink shadow-brand"
-                      : "border-line bg-white text-ink hover:-translate-y-0.5 hover:border-black/15",
-                  ].join(" ")}
-                >
-                  <div className="text-base font-semibold">{option.label}</div>
-                  {option.description && (
-                    <div className="mt-1 text-sm leading-6 text-muted">
-                      {option.description}
-                    </div>
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        )
-      case "nps":
-        return (
-          <NpsScale
-            value={answers[question.key] ? Number(answers[question.key]) : null}
-            onChange={(value) => setAnswerAndAdvance(question.key, String(value))}
-          />
-        )
-      case "number_input":
-        return (
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-3">
-            <input
-              type="number"
-              min={question.min}
-              max={question.max}
-              value={answers[question.key] || ""}
-              onChange={(event) => setAnswer(question.key, event.target.value)}
-              className={`${fieldClasses({ size: "lg" })} w-full max-w-[11rem] text-center text-3xl font-semibold tracking-[-0.06em] placeholder:text-gray-300 placeholder:font-light`}
-              placeholder="50"
-            />
-            <div className="flex gap-2 text-sm text-muted sm:flex-col sm:gap-0 sm:pb-2">
-              <span className="text-xs text-gray-400">50 by default ·</span>
-              <span>out of 100</span>
-            </div>
-          </div>
-        )
-      case "slider": {
-        // Initialize default value so submission always has a number
-        const sliderVal = answers[question.key]
-        if (!sliderVal) {
-          queueMicrotask(() => setAnswer(question.key, "50"))
+  // A teammate picked on an employee_search question.
+  function handleEmployeeChange(employee: Employee | null) {
+    setFeedbackFor(employee)
+    if (employee && (!submitter || employee.id !== submitter.id)) {
+      safeTimeout(() => {
+        if (!mountedRef.current) return
+        // On a peer path at question 0, fetch self-feedback and go to review
+        if (pathCollectsSelfReview(feedbackPath) && currentQ === 0) {
+          fetchSelfFeedbackAndAdvance(employee.id)
+          return
         }
-        const parsedSlider = Number(answers[question.key])
-        return (
-          <TrustSlider
-            value={Number.isFinite(parsedSlider) && sliderVal ? parsedSlider : 50}
-            min={question.min}
-            max={question.max}
-            onChange={(value) => setAnswer(question.key, String(value))}
-          />
-        )
-      }
-      case "slider_with_followup": {
-        // Initialize default value so submission always has a number
-        const compoundSliderVal = answers[question.key]
-        if (!compoundSliderVal) {
-          queueMicrotask(() => setAnswer(question.key, "50"))
+        if (currentQ < questions.length - 1) {
+          animateTransition(true, () => setCurrentQ((prev) => prev + 1), historyStateFor("questions", currentQ + 1))
         }
-        const parsedCompound = Number(answers[question.key])
-        const sliderNum = Number.isFinite(parsedCompound) && compoundSliderVal ? parsedCompound : 50
-        const fu = question.followup
-        const isHigh = fu ? sliderNum >= fu.threshold : false
-        const followupPrompt = fu ? (isHigh ? fu.highPrompt : fu.lowPrompt) : ""
-        const followupPlaceholder = fu ? (isHigh ? (fu.highPlaceholder || "") : (fu.lowPlaceholder || "")) : ""
-        const detailKey = fu?.detailKey || `${question.key}_detail`
-        voiceQuestionKeyRef.current = detailKey
-        const detailValue = answers[detailKey] || ""
-        const detailLength = detailValue.trim().length
-        const minDetail = requiredDetailLength(question, sliderNum)
-        const detailShort = minDetail > 0 && detailLength < minDetail
-        // Reveal when the slider has been touched, but also whenever there is
-        // already text (so a Back-then-Next round trip doesn't re-hide a filled
-        // field) or when a minimum is actively blocking.
-        const followupOpen = sliderTouched || detailValue.length > 0 || showFollowupMin
-        return (
-          <div className="space-y-6">
-            <TrustSlider
-              value={sliderNum}
-              min={question.min}
-              max={question.max}
-              onChange={(value) => {
-                if (!sliderTouched) setSliderTouched(true)
-                setAnswer(question.key, String(value))
-              }}
-            />
-            {/* Follow-up appears once the user engages with the slider */}
-            <div
-              className={[
-                "space-y-2 transition-all duration-300 overflow-hidden",
-                followupOpen
-                  ? "opacity-100 max-h-[480px]"
-                  : "opacity-0 max-h-0",
-              ].join(" ")}
-            >
-              <p className="text-sm font-semibold text-ink">
-                {followupPrompt}
-                {minDetail > 0 && (
-                  <span className="ml-1 font-normal text-muted">(required)</span>
-                )}
-              </p>
-              <textarea
-                value={detailValue}
-                onChange={(e) => setAnswer(detailKey, e.target.value)}
-                rows={3}
-                maxLength={4000}
-                className={fieldClasses({
-                  size: "lg",
-                  // Red as soon as there is text that is too short, not only
-                  // after a rejected click. Stays neutral while still empty so
-                  // the field does not open already shouting.
-                  hasError: detailShort && (detailValue.length > 0 || showFollowupMin),
-                })}
-                placeholder={followupPlaceholder}
-              />
-              {minDetail > 0 && (
-                <div className="flex items-center justify-between gap-3 text-[11px]">
-                  <span className="font-medium text-[#d35b52]">
-                    {detailShort && (detailValue.length > 0 || showFollowupMin)
-                      ? `a little more, please — ${minDetail} characters minimum`
-                      : ""}
-                  </span>
-                  <span
-                    className={
-                      detailShort
-                        ? "font-semibold text-[#d35b52]"
-                        : "text-muted/60"
-                    }
-                  >
-                    {detailShort
-                      ? `${detailLength}/${minDetail} minimum`
-                      : `${detailLength} characters`}
-                  </span>
-                </div>
-              )}
-              {VOICE_ENABLED && (
-                <div className="mt-1">
-                  <VoiceRecorderBar
-                    ref={voiceBarRef}
-                    onTranscript={handleVoiceTranscript}
-                    onStateChange={setVoiceState}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-        )
-      }
-      case "labeled_scale": {
-        const scale = question.scale
-        const detailKey = scale?.detailKey || `${question.key}_detail`
-        voiceQuestionKeyRef.current = detailKey
-        const rawPick = answers[question.key]
-        const picked = rawPick ? Number(rawPick) : null
-        const detailValue = answers[detailKey] || ""
-        // Same reveal as the trust slider: the follow-up opens once a point is
-        // picked, and stays open if there is already text (Back-then-Next).
-        const followupOpen = picked !== null || detailValue.length > 0
-        return (
-          <div className="space-y-6">
-            <LabeledScale
-              value={picked !== null && Number.isFinite(picked) ? picked : null}
-              min={question.min ?? 1}
-              max={question.max ?? 10}
-              labels={scale?.labels ?? []}
-              ariaLabel={question.text}
-              onChange={(value) => setAnswer(question.key, String(value))}
-            />
-            {scale && (
-              <div
-                className={[
-                  "space-y-2 transition-all duration-300 overflow-hidden",
-                  followupOpen ? "opacity-100 max-h-[480px]" : "opacity-0 max-h-0",
-                ].join(" ")}
-              >
-                <p className="text-sm font-semibold text-ink">
-                  {scale.detailPrompt}
-                  <span className="ml-1 font-normal text-muted">(optional)</span>
-                </p>
-                <textarea
-                  value={detailValue}
-                  onChange={(e) => setAnswer(detailKey, e.target.value)}
-                  rows={3}
-                  maxLength={4000}
-                  className={fieldClasses({ size: "lg" })}
-                  placeholder={scale.detailPlaceholder || ""}
-                />
-                {VOICE_ENABLED && (
-                  <div className="mt-1">
-                    <VoiceRecorderBar
-                      ref={voiceBarRef}
-                      onTranscript={handleVoiceTranscript}
-                      onStateChange={setVoiceState}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )
-      }
-      case "values_with_text": {
-        voiceQuestionKeyRef.current = question.key
-        return (
-          <>
-            <ValuesMultiSelect
-              value={answers[question.key] || ""}
-              onChange={(value) => setAnswer(question.key, value)}
-            />
-            {VOICE_ENABLED && (
-              <div className="mt-3">
-                <VoiceRecorderBar
-                  ref={voiceBarRef}
-                  onTranscript={handleVoiceTranscript}
-                  onStateChange={setVoiceState}
-                />
-              </div>
-            )}
-          </>
-        )
-      }
-      case "dropdown":
-        return (
-          <select
-            value={answers[question.key] || ""}
-            onChange={(event) => {
-              if (event.target.value) {
-                setAnswerAndAdvance(question.key, event.target.value)
-              } else {
-                setAnswer(question.key, event.target.value)
-              }
-            }}
-            className={fieldClasses({ size: "lg" })}
-          >
-            <option value="">choose one</option>
-            {question.options?.map((option) => (
-              <option key={option.key} value={option.key}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        )
-      default:
-        return null
+      }, 200)
+    }
+  }
+
+  // One row of a matrix_rating question scored. Advances once every row is.
+  function handleMatrixChange(question: Question, key: string, value: number) {
+    setAnswer(key, String(value))
+    if (matrixAdvanceTimer.current) {
+      clearTimeout(matrixAdvanceTimer.current)
+      matrixAdvanceTimer.current = null
+    }
+    const items = question.matrixItems || []
+    const allScored = items.every((item) =>
+      item.key === key ? value > 0 : Number(pendingAnswers.current[item.key]) > 0
+    )
+    if (allScored) {
+      matrixAdvanceTimer.current = safeTimeout(() => {
+        if (mountedRef.current) goNextWithAnswers()
+        matrixAdvanceTimer.current = null
+      }, 200)
     }
   }
 
   if (phase === "done") {
-    const restartButton = buttonClasses({ accent: feedbackAccent, variant: "solid", size: "lg" })
-
-    return (
-      <div className="min-h-screen">
-        <Navbar />
-        <main className="mx-auto flex min-h-[calc(100vh-76px)] max-w-4xl items-center px-4 py-6 pb-16 sm:px-6 sm:py-12 sm:pb-12">
-          <BrandPanel accent={feedbackAccent} tone="plain" className="w-full p-8 sm:p-12">
-            <div className="mx-auto max-w-xl text-center">
-              <div className="mb-5 inline-flex h-16 w-16 items-center justify-center rounded-full border border-brand-peach/50 bg-brand-peach/25">
-                <PillarMark accent={feedbackAccent} className="scale-125" />
-              </div>
-              <SectionHeading
-                accent={feedbackAccent}
-                eyebrow="all set"
-                title="we have your feedback"
-                description="thanks. clear notes make the next step easier for all of us."
-                align="center"
-              />
-              {error && (
-                <div className="mt-4 rounded-[18px] border border-brand-danger/30 bg-brand-danger/10 px-4 py-3 text-sm text-brand-danger">
-                  {error}
-                </div>
-              )}
-              <div className="mt-8 flex justify-center">
-                <button type="button" className={restartButton.className} style={restartButton.style} onClick={resetForm}>
-                  send another one
-                </button>
-              </div>
-            </div>
-          </BrandPanel>
-        </main>
-      </div>
-    )
+    return <DoneScreen error={error} onRestart={resetForm} />
   }
 
-  const nextButton = buttonClasses({ accent: feedbackAccent, variant: "solid", size: "lg" })
   const backButton = buttonClasses({ accent: "ink", variant: "ghost", size: "sm" })
 
   if (isKudos) {
@@ -1808,6 +1382,23 @@ export default function FeedbackPage() {
         </main>
       </div>
     )
+  }
+
+  const voiceBar = VOICE_ENABLED ? (
+    <VoiceRecorderBar ref={voiceBarRef} onTranscript={handleVoiceTranscript} onStateChange={setVoiceState} />
+  ) : null
+
+  const currentQuestion = phase === "questions" ? questions[currentQ] : undefined
+  const showActions = phase !== "submitting" && phase !== "stage_complete"
+  const actionProps = {
+    label: nextButtonLabel({
+      voiceState,
+      isLastQuestion: phase === "questions" && currentQ === questions.length - 1,
+      hasLaterStage: stages.length > 1 && currentStageIndex < stages.length - 1,
+    }),
+    onNext: goNext,
+    disabled: voiceState === "transcribing" || followupBlocking,
+    showSkip: !!currentQuestion?.optional,
   }
 
   return (
@@ -1831,71 +1422,14 @@ export default function FeedbackPage() {
         }} />
       )}
 
-      {/* Solid, not translucent — this sits directly under the chrome-surface
-          navbar; stacking two blurred glass layers back-to-back reads as mush. */}
-      <div className="sticky top-[52px] sm:top-[64px] z-40 border-b border-line bg-canvas">
-        <div className="mx-auto max-w-6xl px-4 py-3 sm:py-3 sm:px-6">
-          {/* Stage stepper pills — only mid-pipeline, not on identify/route */}
-          {stages.length > 1 && phase !== "identify" && phase !== "route" && (
-            <div className="flex items-center gap-1.5 mb-2.5 overflow-x-auto">
-              {stages.map((stage, idx) => {
-                const isDone = idx < currentStageIndex
-                const isCurrent = idx === currentStageIndex && phase !== "stage_complete"
-                const isUpcoming = !isDone && !isCurrent
-                return (
-                  <div key={stage} className="flex items-center gap-1.5">
-                    {idx > 0 && (
-                      <div className={`h-px w-3 sm:w-5 transition-colors duration-300 ${isDone ? "bg-brand-peach" : "bg-black/10"}`} />
-                    )}
-                    <div
-                      className={[
-                        "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] transition-all duration-300 whitespace-nowrap",
-                        isDone
-                          ? "bg-brand-peach/20 text-ink/70"
-                          : isCurrent
-                          ? "bg-brand-peach text-ink shadow-sm"
-                          : "bg-black/[0.04] text-muted",
-                      ].join(" ")}
-                    >
-                      {isDone && (
-                        <svg className="h-3 w-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                        </svg>
-                      )}
-                      {isUpcoming && (
-                        <span className="text-[10px] text-muted/60">{idx + 1}</span>
-                      )}
-                      {STAGE_LABELS[stage]}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-3 sm:gap-4">
-            <div className="h-2 flex-1 overflow-hidden rounded-full bg-black/[0.06]">
-              <div
-                className="h-full rounded-full transition-all duration-500 ease-out"
-                style={{ width: `${progress}%`, background: "linear-gradient(90deg, #f5bb9f, #f7cbb2)" }}
-              />
-            </div>
-            <div className="text-sm font-semibold tracking-[-0.03em] text-ink">{progress}%</div>
-          </div>
-          {recipientPinVisible && feedbackFor && (
-            <div className="mt-2.5 flex items-center gap-2 lg:hidden">
-              <span
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white"
-                style={{ backgroundColor: getAvatarColor(feedbackFor.name) }}
-              >
-                {getInitials(feedbackFor.name)}
-              </span>
-              <span className="truncate text-sm text-muted">
-                giving feedback to <span className="font-semibold text-ink">{feedbackFor.name}</span>
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
+      <ProgressHeader
+        stages={stages}
+        phase={phase}
+        currentStageIndex={currentStageIndex}
+        progress={progress}
+        recipientPinVisible={recipientPinVisible}
+        feedbackFor={feedbackFor}
+      />
 
       <main className="mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-12">
         <div className="grid gap-5 sm:gap-8 lg:grid-cols-[minmax(0,1.15fr)_minmax(300px,0.85fr)]">
@@ -1924,125 +1458,42 @@ export default function FeedbackPage() {
             )}
 
             {phase === "identify" && (
-              <>
-                <BrandPanel accent={feedbackAccent} tone="plain" className="p-6 sm:p-8">
-                  <SectionHeading
-                    accent={feedbackAccent}
-                    eyebrow="who are we hearing from?"
-                    title={submitter ? `hey, ${submitter.name.split(" ")[0]}` : "start with your name"}
-                    description={submitter
-                      ? "this is you, right? hit keep going to start."
-                      : "we keep it simple. pick yourself first, then we will route the rest."}
-                  />
-                  <div className="mt-8">
-                  {submitter ? (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-3 rounded-[24px] border border-brand-peach/40 bg-brand-peach/10 px-5 py-4">
-                        <span className="text-lg font-semibold text-ink">{submitter.name}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={handleWrongAccount}
-                        className="text-sm text-muted underline decoration-line underline-offset-4 hover:text-ink"
-                      >
-                        wrong account? sign out
-                      </button>
-                    </div>
-                  ) : (
-                    <SearchableDropdown
-                      value={submitter}
-                      onChange={(employee) => {
-                        setSubmitter(employee)
-                        if (employee) {
-                          safeTimeout(() => {
-                            if (!mountedRef.current) return
-                            animateTransition(true, () => setPhase("route"), historyStateFor("route", 0))
-                          }, 200)
-                        }
-                      }}
-                      placeholder="search for your name..."
-                    />
-                  )}
-                </div>
-              </BrandPanel>
-              </>
+              <IdentifyStep
+                submitter={submitter}
+                onWrongAccount={handleWrongAccount}
+                onSubmitterChange={(employee) => {
+                  setSubmitter(employee)
+                  if (employee) {
+                    safeTimeout(() => {
+                      if (!mountedRef.current) return
+                      animateTransition(true, () => setPhase("route"), historyStateFor("route", 0))
+                    }, 200)
+                  }
+                }}
+              />
             )}
 
             {phase === "route" && (
-              <BrandPanel accent={feedbackAccent} tone="plain" className="p-6 sm:p-8">
-                <SectionHeading
-                  accent={feedbackAccent}
-                  eyebrow="what are we writing?"
-                  title="pick the lane"
-                  description="we'll walk through each type in order. start with self-reflection, then build3, then review others. pick where you want to start."
-                />
-                <div className="mt-8 space-y-3">
-                  {pathOptions.map((option) => {
-                    // Precedence, not "either". In a gated run these differ on
-                    // purpose — intendedPath is the lane you chose, feedbackPath
-                    // is the stage you start on — so `||` lit up two cards at
-                    // once (intern AND self reflection). The "current route"
-                    // panel already resolved it this way; this matches it.
-                    const active = (intendedPath ?? feedbackPath) === option.key
-                    const needsGates = option.key !== "self" && option.key !== "build3"
-                    const waiting = needsGates && !gateChecksLoaded
-                    return (
-                      <button
-                        key={option.key}
-                        type="button"
-                        disabled={waiting}
-                        onClick={() => {
-                          setFeedbackPath(option.key)
-                          setError("")
-                          safeTimeout(() => {
-                            if (!mountedRef.current) return
-                            startPipeline(option.key)
-                          }, 200)
-                        }}
-                        className={[
-                          "w-full rounded-[26px] border px-5 py-5 text-left transition-all",
-                          waiting
-                            ? "border-line bg-white/60 opacity-60 cursor-wait"
-                            : active
-                            ? "border-brand-peach bg-brand-peach text-ink shadow-brand"
-                            : "border-line bg-white/86 hover:-translate-y-0.5 hover:border-black/15",
-                        ].join(" ")}
-                      >
-                        <div className="text-lg font-semibold tracking-[-0.04em] text-ink">
-                          {option.label}
-                        </div>
-                        <div className="mt-1 text-sm leading-6 text-muted">{option.blurb}</div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </BrandPanel>
+              <RouteStep
+                pathOptions={pathOptions}
+                intendedPath={intendedPath}
+                feedbackPath={feedbackPath}
+                gateChecksLoaded={gateChecksLoaded}
+                onPick={(path) => {
+                  setFeedbackPath(path)
+                  setError("")
+                  safeTimeout(() => {
+                    if (!mountedRef.current) return
+                    startPipeline(path)
+                  }, 200)
+                }}
+              />
             )}
 
             {/* Stage complete celebration — auto-transitions after 1.5s */}
-            {phase === "stage_complete" && (() => {
-              const completedLabel = STAGE_LABELS[feedbackPath || "self"]
-              const nextIdx = currentStageIndex + 1
-              const nextLabel = nextIdx < stages.length ? STAGE_LABELS[stages[nextIdx]] : ""
-              return (
-                <BrandPanel accent={feedbackAccent} tone="soft" className="p-8 sm:p-10 text-center">
-                  <div className="mx-auto mb-4 inline-flex h-14 w-14 items-center justify-center rounded-full border border-brand-peach/50 bg-brand-peach/25">
-                    <svg className="h-7 w-7 text-ink" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  </div>
-                  <div className="text-lg font-semibold tracking-[-0.03em] text-ink">
-                    {completedLabel} done
-                  </div>
-                  <p className="mt-2 text-sm leading-6 text-muted">
-                    nice one — moving to {nextLabel} now
-                  </p>
-                  <div className="mt-4 mx-auto h-1 w-16 overflow-hidden rounded-full bg-black/[0.06]">
-                    <div className="h-full rounded-full animate-[progressFill_1.5s_ease-out_forwards]" style={{ background: "linear-gradient(90deg, #f5bb9f, #f7cbb2)" }} />
-                  </div>
-                </BrandPanel>
-              )
-            })()}
+            {phase === "stage_complete" && (
+              <StageCompleteStep feedbackPath={feedbackPath} stages={stages} currentStageIndex={currentStageIndex} />
+            )}
 
             {phase === "self_review" && selfFeedbackForTarget && feedbackFor && (
               <SelfReviewStep
@@ -2055,44 +1506,34 @@ export default function FeedbackPage() {
               />
             )}
 
-            {phase === "questions" && questions[currentQ] && (
-              <>
-                {/* Inline context banner for gate stages */}
-                {stages.length > 1 && currentQ === 0 && currentStageIndex < stages.length - 1 && (
-                  <div className="rounded-[20px] border border-brand-peach/25 bg-brand-peach/8 px-5 py-3.5 text-sm text-ink/80">
-                    <span className="font-semibold">{STAGE_LABELS[feedbackPath || "self"]}</span>
-                    {" — "}
-                    {currentStageIndex === 0
-                      ? `quick step before your ${STAGE_LABELS[stages[stages.length - 1]]}`
-                      : `almost there, then straight to ${STAGE_LABELS[stages[stages.length - 1]]}`
-                    }
-                  </div>
-                )}
-                <BrandPanel accent={feedbackAccent} tone="plain" className="p-6 sm:p-8">
-                  <SectionHeading
-                    accent={feedbackAccent}
-                    eyebrow={stages.length > 1
-                      ? `${STAGE_LABELS[feedbackPath || "self"]} · ${currentQ + 1} of ${questions.length}`
-                      : `question ${currentQ + 1} of ${questions.length}`}
-                    title={questions[currentQ].text}
-                    description={questions[currentQ].subtext}
-                  />
-                  <div className="mt-8">{renderQuestion(questions[currentQ])}</div>
-                </BrandPanel>
-              </>
+            {currentQuestion && (
+              <QuestionStep
+                question={currentQuestion}
+                currentQ={currentQ}
+                questionCount={questions.length}
+                feedbackPath={feedbackPath}
+                stages={stages}
+                currentStageIndex={currentStageIndex}
+              >
+                <QuestionInput
+                  question={currentQuestion}
+                  answers={answers}
+                  setAnswer={setAnswer}
+                  setAnswerAndAdvance={setAnswerAndAdvance}
+                  feedbackFor={feedbackFor}
+                  submitterId={submitter?.id}
+                  onEmployeeChange={handleEmployeeChange}
+                  onMatrixChange={handleMatrixChange}
+                  sliderTouched={sliderTouched}
+                  onSliderTouched={() => setSliderTouched(true)}
+                  showFollowupMin={showFollowupMin}
+                  voiceQuestionKeyRef={voiceQuestionKeyRef}
+                  voiceBar={voiceBar}
+                />
+              </QuestionStep>
             )}
 
-            {phase === "submitting" && (
-              <BrandPanel accent={feedbackAccent} tone="soft" className="p-8 text-center">
-                <div className="mb-4 flex justify-center"><OrbLoader size={64} /></div>
-                <div className="text-lg font-semibold tracking-[-0.03em] text-ink">
-                  sending it through
-                </div>
-                <p className="mt-2 text-sm leading-6 text-muted">
-                  we are packaging your answers and handing them off.
-                </p>
-              </BrandPanel>
-            )}
+            {phase === "submitting" && <SubmittingStep />}
 
             {error && (
               <NoticeCard accent={feedbackAccent} title="one quick fix">
@@ -2101,159 +1542,28 @@ export default function FeedbackPage() {
             )}
 
             {/* Spacer for sticky bottom bar + tab bar on mobile */}
-            {phase !== "submitting" && phase !== "stage_complete" && <div className="h-24 sm:hidden" />}
+            {showActions && <div className="h-24 sm:hidden" />}
 
-            {/* Desktop inline action bar */}
-            {phase !== "submitting" && phase !== "stage_complete" && (
-              <div className="hidden sm:flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  className={nextButton.className}
-                  style={nextButton.style}
-                  onClick={goNext}
-                  disabled={voiceState === "transcribing" || followupBlocking}
-                >
-                  {voiceState === "recording"
-                    ? "finish recording"
-                    : voiceState === "transcribing"
-                    ? "transcribing..."
-                    : phase === "questions" && currentQ === questions.length - 1
-                    ? (stages.length > 1 && currentStageIndex < stages.length - 1 ? "next step" : "send it")
-                    : "keep going"}
-                </button>
-                {phase === "questions" && questions[currentQ]?.optional && (
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    className="text-sm font-semibold text-muted hover:text-ink transition-colors"
-                  >
-                    skip
-                  </button>
-                )}
-                {voiceState === "idle" && (
-                  <div className="rounded-full border border-line bg-white/86 px-3 py-2 text-xs font-semibold tracking-[0.08em] text-muted">
-                    press enter to keep moving
-                  </div>
-                )}
-              </div>
-            )}
+            {showActions && <DesktopStepActions {...actionProps} showEnterHint={voiceState === "idle"} />}
           </motion.div>
           </AnimatePresence>
           </div>
 
-          <div className="hidden lg:block space-y-4 lg:sticky lg:top-[142px] lg:self-start">
-            {recipientPinVisible && feedbackFor && (
-              <BrandPanel accent={feedbackAccent} tone="plain" className="p-5">
-                <div className="text-xs font-semibold tracking-[0.08em] text-muted">
-                  giving feedback to
-                </div>
-                <div className="mt-3 flex items-center gap-3">
-                  <span
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white"
-                    style={{ backgroundColor: getAvatarColor(feedbackFor.name) }}
-                  >
-                    {getInitials(feedbackFor.name)}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-base font-semibold tracking-[-0.02em] text-ink">
-                      {feedbackFor.name}
-                    </div>
-                    <div className="text-sm text-muted">
-                      {STAGE_LABELS[feedbackPath || "intern"]}
-                    </div>
-                  </div>
-                </div>
-              </BrandPanel>
-            )}
-            {phase === "self_review" && selfFeedbackForTarget && feedbackFor ? (
-              <SelfReviewSidebar
-                feedbackForName={feedbackFor.name}
-                answers={selfFeedbackForTarget.answers}
-              />
-            ) : (
-            <BrandPanel accent={feedbackAccent} tone="soft" className="brand-lines brand-pillars p-6">
-              <div className="flex items-center gap-2">
-                <PillarMark accent={feedbackAccent} />
-                <h2 className="text-sm font-semibold text-ink">how we keep this useful</h2>
-              </div>
-              <div className="mt-5 grid gap-3">
-                <StatPill
-                  accent={feedbackAccent}
-                  label="voice"
-                  value="direct, warm, human"
-                  detail="short answers beat vague essays every time."
-                />
-                <StatPill
-                  accent={feedbackAccent}
-                  label="pace"
-                  value="one step at a time"
-                  detail="we keep each question focused so it does not feel like homework."
-                />
-                <StatPill
-                  accent={feedbackAccent}
-                  label="use"
-                  value="feedback that moves"
-                  detail="we are after clarity, not fluff. slightly quirky is welcome."
-                />
-              </div>
-            </BrandPanel>
-            )}
-
-            <BrandPanel accent={feedbackAccent} tone="washed" className="brand-lines p-6">
-              <div className="text-xs font-semibold tracking-[0.08em] text-muted">
-                current route
-              </div>
-              <div className="mt-2 text-2xl font-bold tracking-[-0.05em] text-ink">
-                {(intendedPath || feedbackPath) ? pathOptions.find((option) => option.key === (intendedPath || feedbackPath))?.label : "not picked yet"}
-              </div>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                {(intendedPath || feedbackPath)
-                  ? pathOptions.find((option) => option.key === (intendedPath || feedbackPath))?.blurb
-                  : "choose the route first and we will tailor the rest."}
-              </p>
-              {stages.length > 1 && currentStageIndex < stages.length - 1 && (
-                <div className="mt-3 rounded-full border border-brand-peach/30 bg-brand-peach/10 px-3 py-1.5 text-[11px] font-semibold text-ink/70">
-                  step {currentStageIndex + 1} of {stages.length} — {STAGE_LABELS[feedbackPath || "self"]}
-                </div>
-              )}
-              <div className="mt-5 h-px w-full bg-black/[0.08]" />
-              <div className="mt-5 text-sm leading-6 text-muted">
-                we speak plainly here: kind, clear, and not too polished for our own good.
-              </div>
-            </BrandPanel>
-          </div>
+          <FeedbackSidebar
+            phase={phase}
+            recipientPinVisible={recipientPinVisible}
+            feedbackFor={feedbackFor}
+            feedbackPath={feedbackPath}
+            intendedPath={intendedPath}
+            selfFeedbackForTarget={selfFeedbackForTarget}
+            pathOptions={pathOptions}
+            stages={stages}
+            currentStageIndex={currentStageIndex}
+          />
         </div>
       </main>
 
-      {/* Mobile sticky bottom action bar — sits above the tab bar */}
-      {phase !== "submitting" && phase !== "stage_complete" && (
-        <div className="fixed bottom-[calc(44px+env(safe-area-inset-bottom,0px))] left-0 right-0 z-40 flex items-center justify-center gap-3 px-4 pb-1 sm:hidden">
-          {phase === "questions" && questions[currentQ]?.optional && (
-            <button
-              type="button"
-              onClick={goNext}
-              className="text-sm font-semibold text-muted"
-            >
-              skip
-            </button>
-          )}
-          <button
-            type="button"
-            className={`${nextButton.className} !px-10 !py-2.5 !text-sm`}
-            style={nextButton.style}
-            onClick={goNext}
-            disabled={voiceState === "transcribing" || followupBlocking}
-          >
-            {voiceState === "recording"
-              ? "finish recording"
-              : voiceState === "transcribing"
-              ? "transcribing..."
-              : phase === "questions" && currentQ === questions.length - 1
-              ? (stages.length > 1 && currentStageIndex < stages.length - 1 ? "next step" : "send it")
-              : "keep going"}
-          </button>
-        </div>
-      )}
+      {showActions && <MobileStepActions {...actionProps} />}
     </div>
   )
 }
